@@ -1,0 +1,9 @@
+_build/
+hardware.*
+*.json
+*.asc
+*.bin
+*.out
+*.vcd
+*.fst
+.DS_Store
