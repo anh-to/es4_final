@@ -1,0 +1,17 @@
+# PLL
+set_io clk12 20
+set_io pll_test 28
+set_io pll_locked 18
+
+# VGA
+set_io hsync 25
+set_io vsync 23
+set_io valid_test 2
+
+#RGB
+set_io rgb[5] 37
+set_io rgb[4] 31
+set_io rgb[3] 35
+set_io rgb[2] 32
+set_io rgb[1] 27
+set_io rgb[0] 26
