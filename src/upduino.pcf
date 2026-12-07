@@ -1,7 +1,7 @@
 # Galaga -- shared pin file (VGA + NES controller)
 
 # PLL: 12 MHz oscillator, jumpered from the 12M pin to pin 20
-set_io clk12 20
+set_io clk12 20 
 set_io pll_locked 18
 # pll_test removed: pin 28 is now the NES controller clock
 
