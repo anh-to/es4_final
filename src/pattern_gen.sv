@@ -13,6 +13,9 @@ module pattern_gen (
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
     input  logic [2:0] game_state,    // S_* codes from game_fsm
     input  logic [1:0] lives,
+    // from text_layer (Part 7): text is drawn on top of everything
+    input  logic       text_on,
+    input  logic [5:0] text_rgb,
 
     output logic [5:0] rgb
 );
@@ -62,35 +65,12 @@ module pattern_gen (
     wire [5:0] background_rgb = (star_on && in_playfield) ? star_rgb : 6'b000000;
     wire on_border = (gx == 9'd47) || (gx == 9'd272);
 
-    // ---------------- TEMPORARY state / lives markers ----------------
-    // Stand-in for the text layer (Part 7): shows the game state and lives
-    // in the left margin so every screen can be told apart on the monitor.
-    //   state square at game (8..23, 8..23):
-    //     TITLE = blue, ROUND = yellow, PLAY = green, HIT = red, GAME OVER = magenta
-    //   one small white square per life below it, at y 30..35
-    wire in_state_box = (gx >= 9'd8) && (gx < 9'd24) && (gy >= 9'd8) && (gy < 9'd24);
-    logic [5:0] state_color;
-    always_comb begin
-        case (game_state)
-            3'd0:    state_color = 6'b000011;  // TITLE     blue
-            3'd1:    state_color = 6'b111100;  // ROUND     yellow
-            3'd2:    state_color = 6'b001100;  // PLAY      green
-            3'd3:    state_color = 6'b110000;  // HIT       red
-            3'd4:    state_color = 6'b110011;  // GAME OVER magenta
-            default: state_color = 6'b111111;
-        endcase
-    end
-    wire [8:0] life_dx = gx - 9'd8;            // lives: 6-wide squares every 8 pixels
-    wire in_life = (gy >= 9'd30) && (gy < 9'd36) && (gx >= 9'd8) && (gx < 9'd32) &&
-                   (life_dx[2:0] < 3'd6) && ({7'd0, life_dx[4:3]} < {7'd0, lives});
     always_comb begin
         rgb = 6'b000000;
         if (valid) begin
             rgb = background_rgb;
-            if (in_state_box)
-                rgb = state_color;
-            else if (in_life)
-                rgb = 6'b111111;
+            if (text_on)
+                rgb = text_rgb;
             else if (in_pb0 || in_pb1)
                 rgb = 6'b111111;
             else if (in_player && sprite_pixel != 4'h0)

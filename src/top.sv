@@ -2,10 +2,10 @@ module top (
     input  wire clk12,
     output wire pll_locked,
 
-    output wire hsync,
-    output wire vsync,
+    output logic hsync,
+    output logic vsync,
     output wire valid_test,
-    output wire [5:0] rgb,
+    output logic [5:0] rgb,
 
     input  wire data,
     output wire latch,
@@ -42,13 +42,14 @@ module top (
     wire [9:0] row;
     wire [9:0] col;
     wire valid;
+    wire hsync_next, vsync_next; 
 
     vga vga_inst (
         .clk(pixel_clk),
         .row(row),
         .col(col),
-        .hsync(hsync),
-        .vsync(vsync),
+        .hsync(hsync_next),        // line 50, was: .hsync(hsync),
+        .vsync(vsync_next),        // line 51, was: .vsync(vsync),
         .valid(valid)
     );
 
@@ -139,7 +140,41 @@ module top (
         .start_press(start_press)
     );
 
+    // ---------------- text / HUD (Part 7) ----------------
+    // text_writer rewrites the score, lives, round and screen messages into the
+    // tile map once per frame; text_layer draws them over the game picture.
+    wire [19:0] score_bcd = 20'h00000;   // TODO: 5 BCD digits from the score logic (Part 6)
+    wire        tm_we;
+    wire [10:0] tm_addr;
+    wire [7:0]  tm_data;
+    wire        text_on;
+    wire [5:0]  text_rgb;
+
+    text_writer text_writer_inst (
+        .clk(pixel_clk),
+        .frame_tick(frame_tick),
+        .game_state(game_state),
+        .lives(lives),
+        .wave(wave),
+        .score_bcd(score_bcd),
+        .we(tm_we),
+        .waddr(tm_addr),
+        .wdata(tm_data)
+    );
+
+    text_layer text_layer_inst (
+        .clk(pixel_clk),
+        .row(row),
+        .col(col),
+        .we(tm_we),
+        .waddr(tm_addr),
+        .wdata(tm_data),
+        .text_on(text_on),
+        .text_rgb(text_rgb)
+    );
+
     // ---------------- graphics ----------------
+    wire [5:0] rgb_next;
     // All coordinate conversion and color selection live in pattern_gen.
     pattern_gen graphics_inst (
         .clk(pixel_clk),
@@ -154,7 +189,16 @@ module top (
         .ship_visible(ship_visible),
         .game_state(game_state),
         .lives(lives),
-        .rgb(rgb)
+        .text_on(text_on),
+        .text_rgb(text_rgb),
+        .rgb(rgb_next)
     );
+        // Register the VGA outputs so the pins only change on the clock edge.
+    // Without this, glitches at tile boundaries show up as thin vertical lines.
+    always_ff @(posedge pixel_clk) begin
+        rgb   <= rgb_next;
+        hsync <= hsync_next;
+        vsync <= vsync_next;
+    end
 
 endmodule
