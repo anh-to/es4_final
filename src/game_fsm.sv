@@ -97,7 +97,7 @@ module game_fsm #(
                 end
 
                 S_ROUND: begin
-                    if (state_timer == ROUND_FRAMES - 1)
+                    if (state_timer == 9'(ROUND_FRAMES - 1))
                         state <= S_PLAY;
                 end
 
@@ -123,7 +123,7 @@ module game_fsm #(
                 end
 
                 S_HIT: begin
-                    if (state_timer == HIT_FRAMES - 1) begin
+                    if (state_timer == 9'(HIT_FRAMES - 1)) begin
                         state        <= S_PLAY;
                         respawn      <= 1'b1;
                         invuln_timer <= INVULN_FRAMES[7:0];

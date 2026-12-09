@@ -6,7 +6,8 @@ module player (
     input  logic            clk,
     input  logic            reset,        // also use to respawn the ship
     input  logic            frame_tick,   // one-cycle pulse at row 480, col 0
-    input  logic            play,         // 1 while the game FSM is in PLAY
+    input  logic            play,         // 1 while the ship may move (game FSM can_move)
+    input  logic            fire_enable,  // 1 while the ship may fire (game FSM can_fire)
     input  logic [7:0]      buttons,      // {A, B, Select, Start, Up, Down, Left, Right}, 1 = pressed
     input  logic [1:0]      pb_clear,     // from collision logic: free this bullet slot
 
@@ -52,8 +53,10 @@ module player (
         if (reset) begin
             player_x   <= X_START;
             pb_on      <= 2'b00;
-            a_prev     <= 1'b0;
-            start_prev <= 1'b0;
+            // keep tracking the buttons, so a button held through a reset
+            // doesn't count as a new press afterwards
+            a_prev     <= btn_a;
+            start_prev <= btn_start;
         end else begin
             if (frame_tick) begin
                 a_prev      <= btn_a;
@@ -75,7 +78,7 @@ module player (
                         end
 
                     // New shot goes into the first free slot, at the ship's nose
-                    if (fire) begin
+                    if (fire && fire_enable) begin
                         if (!pb_on[0]) begin
                             pb_on[0] <= 1'b1;
                             pb_x[0]  <= player_x + 9'd7;

@@ -5,12 +5,18 @@ module top (
     output wire hsync,
     output wire vsync,
     output wire valid_test,
-    output logic [5:0] rgb,
+    output wire [5:0] rgb,
 
     input  wire data,
     output wire latch,
     output wire nes_clock
 );
+
+    // TEMPORARY: until the enemies and collisions exist (Teammate 3), the
+    // B and Select buttons stand in for the game events, so every screen
+    // can be tested:  B = "ship got hit",  Select = "wave cleared".
+    // Set to 0 once player_hit and formation_empty come from real logic.
+    localparam logic DEBUG_KEYS = 1'b1;
 
     // ---------------- pixel clock ----------------
     wire pixel_clk;
@@ -23,6 +29,14 @@ module top (
     );
 
     assign pll_locked = locked_clk;
+
+    // ---------------- power-on reset ----------------
+    // Holds rst high for the first 15 clocks after the FPGA starts,
+    // so the game FSM always begins on the title screen.
+    logic [3:0] por_count = 4'd0;
+    always_ff @(posedge pixel_clk)
+        if (por_count != 4'hF) por_count <= por_count + 4'd1;
+    wire rst = (por_count != 4'hF);
 
     // ---------------- VGA timing ----------------
     wire [9:0] row;
@@ -56,30 +70,38 @@ module top (
         .buttons(buttons)
     );
 
-    // ---------------- TEMPORARY test inputs ----------------
-    // Until the collision / enemy logic exists:
-    //   B      = fake player_hit (one pulse per press)
-    //   Select = fake formation_empty (hold it)
-    // Replace these with the real signals, then delete this block.
+    // ---------------- game events ----------------
+    // Real sources come later from the collision / formation logic.
+    wire real_player_hit      = 1'b0;   // TODO: diver or enemy bullet hit the ship
+    wire real_formation_empty = 1'b0;   // TODO: (alive == 0) && (dv_on == 0)
+
+    // Debug stand-ins: B gives one hit per press, Select holds "wave cleared".
     logic b_prev = 1'b0;
     always_ff @(posedge pixel_clk)
-        b_prev <= buttons[6];
+        if (frame_tick) b_prev <= buttons[6];
+    wire debug_hit = frame_tick && buttons[6] && !b_prev;
 
-    wire player_hit      = buttons[6] & ~b_prev;
-    wire formation_empty = buttons[5];
+    wire player_hit      = DEBUG_KEYS ? debug_hit  : real_player_hit;
+    wire formation_empty = DEBUG_KEYS ? buttons[5] : real_formation_empty;
 
     // ---------------- game state machine ----------------
     wire [2:0] game_state;
     wire [1:0] lives;
-    wire [3:0] wave;
-    wire ship_visible, can_move, can_fire, enemies_active;
-    wire new_game, round_reset, hit_reset, respawn;
+    wire [3:0] wave;              // for the "ROUND N" text later
+    wire       ship_visible;
+    wire       can_move;
+    wire       can_fire;
+    wire       enemies_active;    // for the formation / divers later
+    wire       new_game;          // for the score later
+    wire       round_reset;
+    wire       hit_reset;
+    wire       respawn;
 
     game_fsm fsm_inst (
         .clk(pixel_clk),
-        .rst(1'b0),
+        .rst(rst),
         .frame_tick(frame_tick),
-        .start_btn(buttons[4]),     // Start level; game_fsm does its own edge detect
+        .start_btn(buttons[4]),
         .player_hit(player_hit),
         .formation_empty(formation_empty),
         .state(game_state),
@@ -100,15 +122,16 @@ module top (
     wire [1:0][8:0] pb_x;
     wire [1:0][7:0] pb_y;
     wire [1:0] pb_on;
-    wire start_press; // not used: game_fsm reads the Start button directly
+    wire start_press;   // unused: game_fsm does its own Start edge detection
 
     player player_inst (
         .clk(pixel_clk),
-        .reset(new_game | respawn),             // ship back to center
+        .reset(rst || round_reset || respawn),   // ship to center, bullets cleared
         .frame_tick(frame_tick),
-        .play(1'b1),                        // TODO: player.sv should also take can_fire
+        .play(can_move),
+        .fire_enable(can_fire),
         .buttons(buttons),
-        .pb_clear({2{round_reset | hit_reset}}),
+        .pb_clear({hit_reset, hit_reset}),       // a hit clears both bullets
         .player_x(player_x),
         .pb_x(pb_x),
         .pb_y(pb_y),
@@ -118,8 +141,6 @@ module top (
 
     // ---------------- graphics ----------------
     // All coordinate conversion and color selection live in pattern_gen.
-    wire [5:0] game_rgb;
-
     pattern_gen graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
@@ -130,54 +151,10 @@ module top (
         .pb_x(pb_x),
         .pb_y(pb_y),
         .pb_on(pb_on),
-        .rgb(game_rgb)
+        .ship_visible(ship_visible),
+        .game_state(game_state),
+        .lives(lives),
+        .rgb(rgb)
     );
-
-    // ---------------- TEMPORARY FSM debug overlay ----------------
-    // Top-left corner of the screen:
-    //   square 1 (x 8..39):  color = game state
-    //   square 2 (x 48..79): white while ship_visible (blinks when invincible)
-    //   squares 3-5:         one green square per life
-    // Delete this block once the real HUD shows the state.
-    logic [5:0] state_color;
-    always_comb begin
-        case (game_state)
-            3'd0:    state_color = 6'b000011;  // TITLE: blue
-            3'd1:    state_color = 6'b111100;  // ROUND_START: yellow
-            3'd2:    state_color = 6'b001100;  // PLAY: green
-            3'd3:    state_color = 6'b110000;  // HIT: red
-            3'd4:    state_color = 6'b110011;  // GAME_OVER: magenta
-            default: state_color = 6'b111111;
-        endcase
-    end
-
-    wire in_row = (row >= 10'd8) && (row < 10'd40);
-    wire sq1    = in_row && (col >= 10'd8)   && (col < 10'd40);
-    wire sq2    = in_row && (col >= 10'd48)  && (col < 10'd80);
-    wire life1  = in_row && (col >= 10'd88)  && (col < 10'd104) && (lives >= 2'd1);
-    wire life2  = in_row && (col >= 10'd112) && (col < 10'd128) && (lives >= 2'd2);
-    wire life3  = in_row && (col >= 10'd136) && (col < 10'd152) && (lives >= 2'd3);
-
-    // TEMPORARY: 8 squares in the middle of the screen, one per button.
-    // Left to right: A, B, Select, Start, Up, Down, Left, Right. Green = pressed.
-    wire in_btns = (row >= 10'd240) && (row < 10'd256) &&
-                   (col >= 10'd256) && (col < 10'd384);
-    wire [2:0] btn_idx = col[6:4];
-    wire btn_on = buttons[3'd7 - btn_idx];
-
-    always_comb begin
-        if (!valid)
-            rgb = 6'b000000;
-        else if (in_btns)
-            rgb = btn_on ? 6'b001100 : 6'b010101;
-        else if (sq1)
-            rgb = state_color;
-        else if (sq2)
-            rgb = ship_visible ? 6'b111111 : 6'b000000;
-        else if (life1 || life2 || life3)
-            rgb = 6'b001100;
-        else
-            rgb = game_rgb;
-    end
 
 endmodule
