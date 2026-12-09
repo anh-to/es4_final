@@ -18,6 +18,10 @@ module top (
     // Set to 0 once player_hit and formation_empty come from real logic.
     localparam logic DEBUG_KEYS = 1'b1;
 
+    // Max player bullets on screen. Each new press of A fires one bullet
+    // (holding A fires only once). Change here only; player and pattern_gen follow.
+    localparam int NUM_BULLETS = 4;
+
     // ---------------- pixel clock ----------------
     wire pixel_clk;
     wire locked_clk;
@@ -119,19 +123,19 @@ module top (
 
     // ---------------- player state ----------------
     wire [8:0] player_x;
-    wire [1:0][8:0] pb_x;
-    wire [1:0][7:0] pb_y;
-    wire [1:0] pb_on;
+    wire [NUM_BULLETS-1:0][8:0] pb_x;
+    wire [NUM_BULLETS-1:0][7:0] pb_y;
+    wire [NUM_BULLETS-1:0]      pb_on;
     wire start_press;   // unused: game_fsm does its own Start edge detection
 
-    player player_inst (
+    player #(.NUM_BULLETS(NUM_BULLETS)) player_inst (
         .clk(pixel_clk),
         .reset(rst || round_reset || respawn),   // ship to center, bullets cleared
         .frame_tick(frame_tick),
         .play(can_move),
         .fire_enable(can_fire),
         .buttons(buttons),
-        .pb_clear({hit_reset, hit_reset}),       // a hit clears both bullets
+        .pb_clear({NUM_BULLETS{hit_reset}}),     // a hit clears every bullet
         .player_x(player_x),
         .pb_x(pb_x),
         .pb_y(pb_y),
@@ -141,7 +145,7 @@ module top (
 
     // ---------------- graphics ----------------
     // All coordinate conversion and color selection live in pattern_gen.
-    pattern_gen graphics_inst (
+    pattern_gen #(.NUM_BULLETS(NUM_BULLETS)) graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .row(row),
