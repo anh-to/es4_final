@@ -1,13 +1,15 @@
-module pattern_gen (
+module pattern_gen #(
+    parameter int NUM_BULLETS = 8          // must match player.sv
+) (
     input  logic clk,
     input  logic frame_tick,
     input  logic [9:0] row,
     input  logic [9:0] col,
     input  logic valid,
     input  logic [8:0] player_x,
-    input  logic [1:0][8:0] pb_x,
-    input  logic [1:0][7:0] pb_y,
-    input  logic [1:0] pb_on,
+    input  logic [NUM_BULLETS-1:0][8:0] pb_x,
+    input  logic [NUM_BULLETS-1:0][7:0] pb_y,
+    input  logic [NUM_BULLETS-1:0]      pb_on,
 
     // from game_fsm
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
@@ -33,14 +35,16 @@ module pattern_gen (
     wire [5:0] sprite_rgb;
     sprite_rom SPRITE (.addr(sprite_addr), .pixel(sprite_pixel));
     palette PAL (.index(sprite_pixel), .rgb(sprite_rgb));
-    wire in_pb0 = pb_on[0] &&
-        (gx >= pb_x[0]) && (gx < pb_x[0] + 9'd2) &&
-        (gy >= {1'b0, pb_y[0]}) &&
-        (gy < {1'b0, pb_y[0]} + 9'd4);
-    wire in_pb1 = pb_on[1] &&
-        (gx >= pb_x[1]) && (gx < pb_x[1] + 9'd2) &&
-        (gy >= {1'b0, pb_y[1]}) &&
-        (gy < {1'b0, pb_y[1]} + 9'd4);
+    // in_bullet is 1 if this pixel is inside any active bullet
+    logic in_bullet;
+    always_comb begin
+        in_bullet = 1'b0;
+        for (int i = 0; i < NUM_BULLETS; i++)
+            if (pb_on[i] &&
+                (gx >= pb_x[i]) && (gx < pb_x[i] + 9'd2) &&
+                (gy >= {1'b0, pb_y[i]}) && (gy < {1'b0, pb_y[i]} + 9'd4))
+                in_bullet = 1'b1;
+    end
     // Scrolling starfield (background.sv), colored through the shared palette.
     // Stars are drawn only inside the playfield; the side margins stay black
     // for the score / lives text.
@@ -71,7 +75,7 @@ module pattern_gen (
             rgb = background_rgb;
             if (text_on)
                 rgb = text_rgb;
-            else if (in_pb0 || in_pb1)
+            else if (in_bullet)
                 rgb = 6'b111111;
             else if (in_player && sprite_pixel != 4'h0)
                 rgb = sprite_rgb;
