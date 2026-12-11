@@ -1,0 +1,250 @@
+module top (
+    input  wire clk12,
+    output wire pll_locked,
+
+    output logic hsync,
+    output logic vsync,
+    output wire valid_test,
+    output logic [5:0] rgb,
+
+    input  wire data,
+    output wire latch,
+    output wire nes_clock
+);
+
+    // TEMPORARY: until the enemies and collisions exist (Teammate 3), the
+    // B and Select buttons stand in for the game events, so every screen
+    // can be tested:  B = "ship got hit",  Select = "wave cleared".
+    // Set to 0 once player_hit and formation_empty come from real logic.
+    localparam logic DEBUG_KEYS = 1'b1;
+
+    // Max player bullets on screen. Each new press of A fires one bullet
+    // (holding A fires only once). Change here only; player and pattern_gen follow.
+    localparam int NUM_BULLETS = 4;
+
+    // Top of the enemy formation (game pixels): Goei rows at y 40 and 56,
+    // bee rows at y 72 and 88.
+    localparam logic [7:0] FORM_Y = 8'd40;
+
+    // ---------------- pixel clock ----------------
+    wire pixel_clk;
+    wire locked_clk;
+
+    mypll pll_inst (
+        .clock_in(clk12),
+        .clock_out(pixel_clk),
+        .locked(locked_clk)
+    );
+
+    assign pll_locked = locked_clk;
+
+    // ---------------- power-on reset ----------------
+    // Holds rst high for the first 15 clocks after the FPGA starts,
+    // so the game FSM always begins on the title screen.
+    logic [3:0] por_count = 4'd0;
+    always_ff @(posedge pixel_clk)
+        if (por_count != 4'hF) por_count <= por_count + 4'd1;
+    wire rst = (por_count != 4'hF);
+
+    // ---------------- VGA timing ----------------
+    wire [9:0] row;
+    wire [9:0] col;
+    wire valid;
+    wire hsync_next, vsync_next; 
+
+    vga vga_inst (
+        .clk(pixel_clk),
+        .row(row),
+        .col(col),
+        .hsync(hsync_next),        // registered below, with rgb
+        .vsync(vsync_next),
+        .valid(valid)
+    );
+
+    assign valid_test = valid;
+
+    // One cycle at the start of vertical blanking.
+    wire frame_tick;
+    assign frame_tick = (row == 10'd480) && (col == 10'd0);
+
+    // ---------------- NES controller ----------------
+    // {A, B, Select, Start, Up, Down, Left, Right}; 1 = pressed.
+    wire [7:0] buttons;
+
+    nes nes_inst (
+        .clk(pixel_clk),
+        .data(data),
+        .latch(latch),
+        .nes_clock(nes_clock),
+        .buttons(buttons)
+    );
+
+    // ---------------- game events ----------------
+    // Real sources come later from the collision / formation logic.
+    wire real_player_hit      = 1'b0;   // TODO: diver or enemy bullet hit the ship
+    wire real_formation_empty;          // all enemies shot (later: && no divers)
+
+    // Debug stand-ins: B gives one hit per press, Select holds "wave cleared".
+    logic b_prev = 1'b0;
+    always_ff @(posedge pixel_clk)
+        if (frame_tick) b_prev <= buttons[6];
+    wire debug_hit = frame_tick && buttons[6] && !b_prev;
+
+    wire player_hit      = DEBUG_KEYS ? debug_hit  : real_player_hit;
+    // Select still forces "wave cleared" while DEBUG_KEYS is on
+    wire formation_empty = real_formation_empty || (DEBUG_KEYS && buttons[5]);
+
+    // ---------------- game state machine ----------------
+    wire [2:0] game_state;
+    wire [1:0] lives;
+    wire [3:0] wave;              // for the "ROUND N" text later
+    wire       ship_visible;
+    wire       can_move;
+    wire       can_fire;
+    wire       enemies_active;    // for the formation / divers later
+    wire       new_game;          // for the score later
+    wire       round_reset;
+    wire       hit_reset;
+    wire       respawn;
+
+    game_fsm fsm_inst (
+        .clk(pixel_clk),
+        .rst(rst),
+        .frame_tick(frame_tick),
+        .start_btn(buttons[4]),
+        .player_hit(player_hit),
+        .formation_empty(formation_empty),
+        .state(game_state),
+        .lives(lives),
+        .wave(wave),
+        .ship_visible(ship_visible),
+        .can_move(can_move),
+        .can_fire(can_fire),
+        .enemies_active(enemies_active),
+        .new_game(new_game),
+        .round_reset(round_reset),
+        .hit_reset(hit_reset),
+        .respawn(respawn)
+    );
+
+    // ---------------- player state ----------------
+    wire [8:0] player_x;
+    wire [NUM_BULLETS-1:0][8:0] pb_x;
+    wire [NUM_BULLETS-1:0][7:0] pb_y;
+    wire [NUM_BULLETS-1:0]      pb_on;
+    wire start_press;   // unused: game_fsm does its own Start edge detection
+
+    player #(.NUM_BULLETS(NUM_BULLETS)) player_inst (
+        .clk(pixel_clk),
+        .reset(rst || round_reset || respawn),   // ship to center, bullets cleared
+        .frame_tick(frame_tick),
+        .play(can_move),
+        .fire_enable(can_fire),
+        .buttons(buttons),
+        .pb_clear({NUM_BULLETS{hit_reset}} | form_pb_clear), // ship hit: all; enemy hit: that one
+        .player_x(player_x),
+        .pb_x(pb_x),
+        .pb_y(pb_y),
+        .pb_on(pb_on),
+        .start_press(start_press)
+    );
+
+    // ---------------- enemy formation ----------------
+    // rows 0-1 Goei (round 2 on), rows 2-3 bees
+    wire [8:0]             form_x;
+    wire [31:0]            form_alive;
+    wire                   flap;
+    wire [NUM_BULLETS-1:0] form_pb_clear;
+    wire                   enemy_killed;   // 1-clock pulse per enemy shot (for the score)
+    wire                   killed_goei;    // with enemy_killed: 1 = Goei, 0 = bee
+    wire                   enemies_visible = (game_state == 3'd2) || (game_state == 3'd3);  // PLAY, HIT
+
+    formation #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y(FORM_Y)) formation_inst (
+        .clk(pixel_clk),
+        .reset(rst || round_reset),          // full formation every new round
+        .frame_tick(frame_tick),
+        .active(enemies_active),
+        .goei_enable(wave >= 4'd2),          // Goei from round 2 on
+        .pb_x(pb_x),
+        .pb_y(pb_y),
+        .pb_on(pb_on),
+        .form_x(form_x),
+        .alive(form_alive),
+        .flap(flap),
+        .empty(real_formation_empty),
+        .pb_clear(form_pb_clear),
+        .killed(enemy_killed),
+        .killed_goei(killed_goei)
+    );
+
+    // ---------------- text / HUD (Part 7) ----------------
+    // text_writer rewrites the score, lives, round and screen messages into the
+    // tile map once per frame; text_layer draws them over the game picture.
+    wire [19:0] score_bcd = 20'h00000;   // TODO: 5 BCD digits from the score logic (Part 6)
+    wire        tm_we;
+    wire [10:0] tm_addr;
+    wire [7:0]  tm_data;
+    wire        text_on;
+    wire [5:0]  text_rgb;
+
+    text_writer text_writer_inst (
+        .clk(pixel_clk),
+        .frame_tick(frame_tick),
+        .game_state(game_state),
+        .lives(lives),
+        .wave(wave),
+        .score_bcd(score_bcd),
+        .we(tm_we),
+        .waddr(tm_addr),
+        .wdata(tm_data)
+    );
+
+    text_layer text_layer_inst (
+        .clk(pixel_clk),
+        .row(row),
+        .col(col),
+        .we(tm_we),
+        .waddr(tm_addr),
+        .wdata(tm_data),
+        .text_on(text_on),
+        .text_rgb(text_rgb)
+    );
+
+    // ---------------- graphics ----------------
+    wire [5:0] rgb_next;
+    // All coordinate conversion and color selection live in pattern_gen.
+    pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y({1'b0, FORM_Y})) graphics_inst (
+        .clk(pixel_clk),
+        .frame_tick(frame_tick),
+        .row(row),
+        .col(col),
+        .valid(valid),
+        .player_x(player_x),
+        .pb_x(pb_x),
+        .pb_y(pb_y),
+        .pb_on(pb_on),
+        .form_x(form_x),
+        .form_alive(form_alive),
+        .flap(flap),
+        .enemies_visible(enemies_visible),
+        .ship_visible(ship_visible),
+        .game_state(game_state),
+        .lives(lives),
+        .text_on(text_on),
+        .text_rgb(text_rgb),
+        .rgb(rgb_next)
+    );
+    // Register the VGA outputs so the pins only change on the clock edge.
+    // Without this, glitches at tile boundaries show up as thin vertical lines.
+    // pattern_gen is a 3-stage pipeline (rgb comes out 2 clocks after row/col),
+    // so hsync/vsync go through 2 extra registers to stay lined up with rgb.
+    logic [1:0] hsync_d, vsync_d;
+    always_ff @(posedge pixel_clk) begin
+        rgb     <= rgb_next;
+        hsync_d <= {hsync_d[0], hsync_next};
+        vsync_d <= {vsync_d[0], vsync_next};
+        hsync   <= hsync_d[1];
+        vsync   <= vsync_d[1];
+    end
+
+endmodule

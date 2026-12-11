@@ -1,0 +1,150 @@
+
+ /----------------------------------------------------------------------------\
+ |  yosys -- Yosys Open SYnthesis Suite                                       |
+ |  Copyright (C) 2012 - 2026  Claire Xenia Wolf <claire@yosyshq.com>         |
+ |  Distributed under an ISC-like license, type "license" to see terms        |
+ \----------------------------------------------------------------------------/
+ Yosys 0.63+173 (git sha1 66306a8ca-dirty, x86_64-w64-mingw32-g++ 13.2.1 -O3)
+
+-- Running command `read_verilog -sv -DSYNTHESIZE background.sv bees.sv death_anim.sv formation.sv game_fsm.sv mypll.sv nes.sv nes_check.sv palette.sv pattern_gen.sv player.sv renderer.sv sprite_rom.sv text_layer.sv text_writer.sv top.sv vga.sv; synth_ice40 -top top -json out.json -noabc9' --
+
+1. Executing Verilog-2005 frontend: background.sv
+Parsing SystemVerilog input from `background.sv' to AST representation.
+Generating RTLIL representation for module `\background'.
+Successfully finished Verilog frontend.
+
+2. Executing Verilog-2005 frontend: bees.sv
+Parsing SystemVerilog input from `bees.sv' to AST representation.
+Generating RTLIL representation for module `\bees'.
+Successfully finished Verilog frontend.
+
+3. Executing Verilog-2005 frontend: death_anim.sv
+Parsing SystemVerilog input from `death_anim.sv' to AST representation.
+Generating RTLIL representation for module `\death_anim'.
+Successfully finished Verilog frontend.
+
+4. Executing Verilog-2005 frontend: formation.sv
+Parsing SystemVerilog input from `formation.sv' to AST representation.
+Generating RTLIL representation for module `\formation'.
+Successfully finished Verilog frontend.
+
+5. Executing Verilog-2005 frontend: game_fsm.sv
+Parsing SystemVerilog input from `game_fsm.sv' to AST representation.
+Generating RTLIL representation for module `\game_fsm'.
+Successfully finished Verilog frontend.
+
+6. Executing Verilog-2005 frontend: mypll.sv
+Parsing SystemVerilog input from `mypll.sv' to AST representation.
+Generating RTLIL representation for module `\mypll'.
+Successfully finished Verilog frontend.
+
+7. Executing Verilog-2005 frontend: nes.sv
+Parsing SystemVerilog input from `nes.sv' to AST representation.
+Generating RTLIL representation for module `\nes'.
+Successfully finished Verilog frontend.
+
+8. Executing Verilog-2005 frontend: nes_check.sv
+Parsing SystemVerilog input from `nes_check.sv' to AST representation.
+Generating RTLIL representation for module `\nes_check'.
+Successfully finished Verilog frontend.
+
+9. Executing Verilog-2005 frontend: palette.sv
+Parsing SystemVerilog input from `palette.sv' to AST representation.
+Generating RTLIL representation for module `\palette'.
+Successfully finished Verilog frontend.
+
+10. Executing Verilog-2005 frontend: pattern_gen.sv
+Parsing SystemVerilog input from `pattern_gen.sv' to AST representation.
+Generating RTLIL representation for module `\pattern_gen'.
+Successfully finished Verilog frontend.
+
+11. Executing Verilog-2005 frontend: player.sv
+Parsing SystemVerilog input from `player.sv' to AST representation.
+Generating RTLIL representation for module `\player'.
+Successfully finished Verilog frontend.
+
+12. Executing Verilog-2005 frontend: renderer.sv
+Parsing SystemVerilog input from `renderer.sv' to AST representation.
+Generating RTLIL representation for module `\renderer'.
+Successfully finished Verilog frontend.
+
+13. Executing Verilog-2005 frontend: sprite_rom.sv
+Parsing SystemVerilog input from `sprite_rom.sv' to AST representation.
+Generating RTLIL representation for module `\sprite_rom'.
+Successfully finished Verilog frontend.
+
+14. Executing Verilog-2005 frontend: text_layer.sv
+Parsing SystemVerilog input from `text_layer.sv' to AST representation.
+Generating RTLIL representation for module `\text_layer'.
+Successfully finished Verilog frontend.
+
+15. Executing Verilog-2005 frontend: text_writer.sv
+Parsing SystemVerilog input from `text_writer.sv' to AST representation.
+Generating RTLIL representation for module `\text_writer'.
+Successfully finished Verilog frontend.
+
+16. Executing Verilog-2005 frontend: top.sv
+Parsing SystemVerilog input from `top.sv' to AST representation.
+Generating RTLIL representation for module `\top'.
+Successfully finished Verilog frontend.
+
+17. Executing Verilog-2005 frontend: vga.sv
+Parsing SystemVerilog input from `vga.sv' to AST representation.
+Generating RTLIL representation for module `\vga'.
+Successfully finished Verilog frontend.
+
+18. Executing SYNTH_ICE40 pass.
+
+18.1. Executing Verilog-2005 frontend: C:\Users\chris\APIO~1\packages\OSS-CA~1\bin\../share/yosys/ice40/cells_sim.v
+Parsing Verilog input from `C:\Users\chris\APIO~1\packages\OSS-CA~1\bin\../share/yosys/ice40/cells_sim.v' to AST representation.
+Generating RTLIL representation for module `\SB_IO'.
+Generating RTLIL representation for module `\SB_GB_IO'.
+Generating RTLIL representation for module `\SB_GB'.
+Generating RTLIL representation for module `\SB_LUT4'.
+Generating RTLIL representation for module `\SB_CARRY'.
+Generating RTLIL representation for module `\SB_DFF'.
+Generating RTLIL representation for module `\SB_DFFE'.
+Generating RTLIL representation for module `\SB_DFFSR'.
+Generating RTLIL representation for module `\SB_DFFR'.
+Generating RTLIL representation for module `\SB_DFFSS'.
+Generating RTLIL representation for module `\SB_DFFS'.
+Generating RTLIL representation for module `\SB_DFFESR'.
+Generating RTLIL representation for module `\SB_DFFER'.
+Generating RTLIL representation for module `\SB_DFFESS'.
+Generating RTLIL representation for module `\SB_DFFES'.
+Generating RTLIL representation for module `\SB_DFFN'.
+Generating RTLIL representation for module `\SB_DFFNE'.
+Generating RTLIL representation for module `\SB_DFFNSR'.
+Generating RTLIL representation for module `\SB_DFFNR'.
+Generating RTLIL representation for module `\SB_DFFNSS'.
+Generating RTLIL representation for module `\SB_DFFNS'.
+Generating RTLIL representation for module `\SB_DFFNESR'.
+Generating RTLIL representation for module `\SB_DFFNER'.
+Generating RTLIL representation for module `\SB_DFFNESS'.
+Generating RTLIL representation for module `\SB_DFFNES'.
+Generating RTLIL representation for module `\SB_RAM40_4K'.
+Generating RTLIL representation for module `\SB_RAM40_4KNR'.
+Generating RTLIL representation for module `\SB_RAM40_4KNW'.
+Generating RTLIL representation for module `\SB_RAM40_4KNRNW'.
+Generating RTLIL representation for module `\ICESTORM_LC'.
+Generating RTLIL representation for module `\SB_PLL40_CORE'.
+Generating RTLIL representation for module `\SB_PLL40_PAD'.
+Generating RTLIL representation for module `\SB_PLL40_2_PAD'.
+Generating RTLIL representation for module `\SB_PLL40_2F_CORE'.
+Generating RTLIL representation for module `\SB_PLL40_2F_PAD'.
+Generating RTLIL representation for module `\SB_WARMBOOT'.
+Generating RTLIL representation for module `\SB_SPRAM256KA'.
+Generating RTLIL representation for module `\SB_HFOSC'.
+Generating RTLIL representation for module `\SB_LFOSC'.
+Generating RTLIL representation for module `\SB_RGBA_DRV'.
+Generating RTLIL representation for module `\SB_LED_DRV_CUR'.
+Generating RTLIL representation for module `\SB_RGB_DRV'.
+Generating RTLIL representation for module `\SB_I2C'.
+Generating RTLIL representation for module `\SB_SPI'.
+Generating RTLIL representation for module `\SB_LEDDA_IP'.
+Generating RTLIL representation for module `\SB_FILTER_50NS'.
+Generating RTLIL representation for module `\SB_IO_I3C'.
+Generating RTLIL representation for module `\SB_IO_OD'.
+Generating RTLIL representation for module `\SB_MAC16'.
+Generating RTLIL representation for module `\ICESTORM_RAM'.
+Successfully finished Verilog frontend.
