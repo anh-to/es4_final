@@ -22,6 +22,10 @@ module top (
     // (holding A fires only once). Change here only; player and pattern_gen follow.
     localparam int NUM_BULLETS = 4;
 
+    // Top row of the bee formation (game pixels). Rows above it are left
+    // for the butterflies and boss later.
+    localparam logic [7:0] BEE_Y = 8'd72;
+
     // ---------------- pixel clock ----------------
     wire pixel_clk;
     wire locked_clk;
@@ -52,8 +56,8 @@ module top (
         .clk(pixel_clk),
         .row(row),
         .col(col),
-        .hsync(hsync_next),        // line 50, was: .hsync(hsync),
-        .vsync(vsync_next),        // line 51, was: .vsync(vsync),
+        .hsync(hsync_next),        // registered below, with rgb
+        .vsync(vsync_next),
         .valid(valid)
     );
 
@@ -78,7 +82,7 @@ module top (
     // ---------------- game events ----------------
     // Real sources come later from the collision / formation logic.
     wire real_player_hit      = 1'b0;   // TODO: diver or enemy bullet hit the ship
-    wire real_formation_empty = 1'b0;   // TODO: (alive == 0) && (dv_on == 0)
+    wire real_formation_empty;          // all bees shot (later: && no divers)
 
     // Debug stand-ins: B gives one hit per press, Select holds "wave cleared".
     logic b_prev = 1'b0;
@@ -87,7 +91,8 @@ module top (
     wire debug_hit = frame_tick && buttons[6] && !b_prev;
 
     wire player_hit      = DEBUG_KEYS ? debug_hit  : real_player_hit;
-    wire formation_empty = DEBUG_KEYS ? buttons[5] : real_formation_empty;
+    // Select still forces "wave cleared" while DEBUG_KEYS is on
+    wire formation_empty = real_formation_empty || (DEBUG_KEYS && buttons[5]);
 
     // ---------------- game state machine ----------------
     wire [2:0] game_state;
@@ -136,12 +141,34 @@ module top (
         .play(can_move),
         .fire_enable(can_fire),
         .buttons(buttons),
-        .pb_clear({NUM_BULLETS{hit_reset}}),     // a hit clears every bullet
+        .pb_clear({NUM_BULLETS{hit_reset}} | bee_pb_clear),  // ship hit: all; bee hit: that one
         .player_x(player_x),
         .pb_x(pb_x),
         .pb_y(pb_y),
         .pb_on(pb_on),
         .start_press(start_press)
+    );
+
+    // ---------------- bee formation ----------------
+    wire [8:0]             bee_x;
+    wire [15:0]            bee_alive;
+    wire [NUM_BULLETS-1:0] bee_pb_clear;
+    wire                   bee_killed;     // 1-clock pulse per bee shot (for the score)
+    wire                   bees_visible = (game_state == 3'd2) || (game_state == 3'd3);  // PLAY, HIT
+
+    bees #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y(BEE_Y)) bees_inst (
+        .clk(pixel_clk),
+        .reset(rst || round_reset),          // full formation every new round
+        .frame_tick(frame_tick),
+        .active(enemies_active),
+        .pb_x(pb_x),
+        .pb_y(pb_y),
+        .pb_on(pb_on),
+        .form_x(bee_x),
+        .alive(bee_alive),
+        .empty(real_formation_empty),
+        .pb_clear(bee_pb_clear),
+        .bee_killed(bee_killed)
     );
 
     // ---------------- text / HUD (Part 7) ----------------
@@ -180,7 +207,7 @@ module top (
     // ---------------- graphics ----------------
     wire [5:0] rgb_next;
     // All coordinate conversion and color selection live in pattern_gen.
-    pattern_gen #(.NUM_BULLETS(NUM_BULLETS)) graphics_inst (
+    pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .BEE_Y({1'b0, BEE_Y})) graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .row(row),
@@ -190,6 +217,9 @@ module top (
         .pb_x(pb_x),
         .pb_y(pb_y),
         .pb_on(pb_on),
+        .bee_x(bee_x),
+        .bee_alive(bee_alive),
+        .bees_visible(bees_visible),
         .ship_visible(ship_visible),
         .game_state(game_state),
         .lives(lives),
@@ -197,12 +227,17 @@ module top (
         .text_rgb(text_rgb),
         .rgb(rgb_next)
     );
-        // Register the VGA outputs so the pins only change on the clock edge.
+    // Register the VGA outputs so the pins only change on the clock edge.
     // Without this, glitches at tile boundaries show up as thin vertical lines.
+    // pattern_gen is a 3-stage pipeline (rgb comes out 2 clocks after row/col),
+    // so hsync/vsync go through 2 extra registers to stay lined up with rgb.
+    logic [1:0] hsync_d, vsync_d;
     always_ff @(posedge pixel_clk) begin
-        rgb   <= rgb_next;
-        hsync <= hsync_next;
-        vsync <= vsync_next;
+        rgb     <= rgb_next;
+        hsync_d <= {hsync_d[0], hsync_next};
+        vsync_d <= {vsync_d[0], vsync_next};
+        hsync   <= hsync_d[1];
+        vsync   <= vsync_d[1];
     end
 
 endmodule

@@ -57,8 +57,8 @@ module text_writer (
     endfunction
 
     // character i (0 = first) of an n-character string
-    function automatic logic [7:0] str_char(input logic [8*11-1:0] s, input int n, input int i);
-        str_char = s[8*(n-1-i) +: 8];
+    function automatic logic [7:0] str_char(input logic [8*11-1:0] s, input int n, input logic [5:0] i);
+        str_char = s[8*(n-1-int'(i)) +: 8];
     endfunction
 
     // round number as two digits (tens is 0 or 1, since wave <= 15)
@@ -154,7 +154,7 @@ module text_writer (
             we    <= 1'b1;
             waddr <= {s_ty, s_tx};
             wdata <= {s_color, s_char};
-            if (slot == NUM_SLOTS - 1)
+            if (slot == 6'(NUM_SLOTS - 1))
                 busy <= 1'b0;
             else
                 slot <= slot + 6'd1;
