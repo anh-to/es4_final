@@ -22,9 +22,9 @@ module top (
     // (holding A fires only once). Change here only; player and pattern_gen follow.
     localparam int NUM_BULLETS = 4;
 
-    // Top row of the bee formation (game pixels). Rows above it are left
-    // for the butterflies and boss later.
-    localparam logic [7:0] BEE_Y = 8'd72;
+    // Top of the enemy formation (game pixels): Goei rows at y 40 and 56,
+    // bee rows at y 72 and 88.
+    localparam logic [7:0] FORM_Y = 8'd40;
 
     // ---------------- pixel clock ----------------
     wire pixel_clk;
@@ -82,7 +82,7 @@ module top (
     // ---------------- game events ----------------
     // Real sources come later from the collision / formation logic.
     wire real_player_hit      = 1'b0;   // TODO: diver or enemy bullet hit the ship
-    wire real_formation_empty;          // all bees shot (later: && no divers)
+    wire real_formation_empty;          // all enemies shot (later: && no divers)
 
     // Debug stand-ins: B gives one hit per press, Select holds "wave cleared".
     logic b_prev = 1'b0;
@@ -141,7 +141,7 @@ module top (
         .play(can_move),
         .fire_enable(can_fire),
         .buttons(buttons),
-        .pb_clear({NUM_BULLETS{hit_reset}} | bee_pb_clear),  // ship hit: all; bee hit: that one
+        .pb_clear({NUM_BULLETS{hit_reset}} | form_pb_clear), // ship hit: all; enemy hit: that one
         .player_x(player_x),
         .pb_x(pb_x),
         .pb_y(pb_y),
@@ -149,26 +149,32 @@ module top (
         .start_press(start_press)
     );
 
-    // ---------------- bee formation ----------------
-    wire [8:0]             bee_x;
-    wire [15:0]            bee_alive;
-    wire [NUM_BULLETS-1:0] bee_pb_clear;
-    wire                   bee_killed;     // 1-clock pulse per bee shot (for the score)
-    wire                   bees_visible = (game_state == 3'd2) || (game_state == 3'd3);  // PLAY, HIT
+    // ---------------- enemy formation ----------------
+    // rows 0-1 Goei (round 2 on), rows 2-3 bees
+    wire [8:0]             form_x;
+    wire [31:0]            form_alive;
+    wire                   flap;
+    wire [NUM_BULLETS-1:0] form_pb_clear;
+    wire                   enemy_killed;   // 1-clock pulse per enemy shot (for the score)
+    wire                   killed_goei;    // with enemy_killed: 1 = Goei, 0 = bee
+    wire                   enemies_visible = (game_state == 3'd2) || (game_state == 3'd3);  // PLAY, HIT
 
-    bees #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y(BEE_Y)) bees_inst (
+    formation #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y(FORM_Y)) formation_inst (
         .clk(pixel_clk),
         .reset(rst || round_reset),          // full formation every new round
         .frame_tick(frame_tick),
         .active(enemies_active),
+        .goei_enable(wave >= 4'd2),          // Goei from round 2 on
         .pb_x(pb_x),
         .pb_y(pb_y),
         .pb_on(pb_on),
-        .form_x(bee_x),
-        .alive(bee_alive),
+        .form_x(form_x),
+        .alive(form_alive),
+        .flap(flap),
         .empty(real_formation_empty),
-        .pb_clear(bee_pb_clear),
-        .bee_killed(bee_killed)
+        .pb_clear(form_pb_clear),
+        .killed(enemy_killed),
+        .killed_goei(killed_goei)
     );
 
     // ---------------- text / HUD (Part 7) ----------------
@@ -207,7 +213,7 @@ module top (
     // ---------------- graphics ----------------
     wire [5:0] rgb_next;
     // All coordinate conversion and color selection live in pattern_gen.
-    pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .BEE_Y({1'b0, BEE_Y})) graphics_inst (
+    pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y({1'b0, FORM_Y})) graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .row(row),
@@ -217,9 +223,10 @@ module top (
         .pb_x(pb_x),
         .pb_y(pb_y),
         .pb_on(pb_on),
-        .bee_x(bee_x),
-        .bee_alive(bee_alive),
-        .bees_visible(bees_visible),
+        .form_x(form_x),
+        .form_alive(form_alive),
+        .flap(flap),
+        .enemies_visible(enemies_visible),
         .ship_visible(ship_visible),
         .game_state(game_state),
         .lives(lives),

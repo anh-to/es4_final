@@ -1,6 +1,6 @@
 module pattern_gen #(
     parameter int         NUM_BULLETS = 8,     // must match player.sv
-    parameter logic [8:0] BEE_Y       = 9'd72  // must match bees.sv FORM_Y
+    parameter logic [8:0] FORM_Y      = 9'd40  // must match formation.sv FORM_Y
 ) (
     input  logic clk,
     input  logic frame_tick,
@@ -12,10 +12,11 @@ module pattern_gen #(
     input  logic [NUM_BULLETS-1:0][7:0] pb_y,
     input  logic [NUM_BULLETS-1:0]      pb_on,
 
-    // from bees.sv
-    input  logic [8:0]  bee_x,          // left edge of the bee formation
-    input  logic [15:0] bee_alive,      // bit {row, col}
-    input  logic        bees_visible,   // show the formation (PLAY / HIT)
+    // from formation.sv
+    input  logic [8:0]  form_x,         // left edge of the enemy formation
+    input  logic [31:0] form_alive,     // bit {row, col}; rows 0-1 Goei, rows 2-3 bees
+    input  logic        flap,           // Goei wings: 0 = open, 1 = closed
+    input  logic        enemies_visible,// show the formation (PLAY / HIT)
 
     // from game_fsm
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
@@ -47,14 +48,15 @@ module pattern_gen #(
     wire [8:0] dx = gx - player_x;
     wire [8:0] dy = gy - SHIP_Y;
 
-    // ---- bee formation: 2 rows x 8 columns of 16x16 cells ----
-    // pixel - formation offset -> grid cell -> alive bit (-> bee sprite ROM in stage 2)
-    wire [8:0] bee_rx = gx - bee_x;
-    wire [8:0] bee_ry = gy - BEE_Y;
-    wire in_bee_grid = bees_visible &&
-        (gx >= bee_x) && (bee_rx < 9'd128) &&
-        (gy >= BEE_Y) && (bee_ry < 9'd32);
-    wire [3:0] bee_cell = {bee_ry[4], bee_rx[6:4]};
+    // ---- enemy formation: 4 rows x 8 columns of 16x16 cells ----
+    // pixel - formation offset -> grid cell -> alive bit (-> sprite ROM in stage 2)
+    // rows 0-1 are Goei, rows 2-3 are bees
+    wire [8:0] form_rx = gx - form_x;
+    wire [8:0] form_ry = gy - FORM_Y;
+    wire in_form_grid = enemies_visible &&
+        (gx >= form_x) && (form_rx < 9'd128) &&
+        (gy >= FORM_Y) && (form_ry < 9'd64);
+    wire [4:0] form_cell = {form_ry[5:4], form_rx[6:4]};
 
     // ---- bullets: in_bullet is 1 if this pixel is inside any active bullet ----
     logic in_bullet;
@@ -84,9 +86,9 @@ module pattern_gen #(
     wire on_border    = (gx == 9'd47) || (gx == 9'd272);
 
     // stage 1 -> 2 registers
-    logic       a_valid, a_text_on, a_bullet, a_player, a_bee, a_border, a_star;
+    logic       a_valid, a_text_on, a_bullet, a_player, a_enemy, a_goei, a_flap, a_border, a_star;
     logic [5:0] a_text_rgb;
-    logic [3:0] a_dx, a_dy, a_bee_rx, a_bee_ry, a_star_pixel;
+    logic [3:0] a_dx, a_dy, a_form_rx, a_form_ry, a_star_pixel;
 
     always_ff @(posedge clk) begin
         a_valid      <= valid;
@@ -96,9 +98,11 @@ module pattern_gen #(
         a_player     <= in_player;
         a_dx         <= dx[3:0];
         a_dy         <= dy[3:0];
-        a_bee        <= in_bee_grid && bee_alive[bee_cell];
-        a_bee_rx     <= bee_rx[3:0];
-        a_bee_ry     <= bee_ry[3:0];
+        a_enemy      <= in_form_grid && form_alive[form_cell];
+        a_goei       <= ~form_ry[5];          // rows 0-1
+        a_flap       <= flap;
+        a_form_rx    <= form_rx[3:0];
+        a_form_ry    <= form_ry[3:0];
         a_border     <= on_border;
         a_star       <= star_on && in_playfield;
         a_star_pixel <= star_pixel;
@@ -106,7 +110,7 @@ module pattern_gen #(
 
     // ================= stage 2: sprite ROMs =================
     wire [3:0] sprite_pixel;
-    wire [3:0] bee_pixel;
+    wire [3:0] bee_pixel, goei_a_pixel, goei_b_pixel;
 
     sprite_rom SPRITE (
         .addr({4'd0, a_dy, a_dx}),
@@ -114,14 +118,27 @@ module pattern_gen #(
     );
 
     sprite_rom #(.FILE("bee.mem")) SPRITE_BEE (
-        .addr({4'd0, a_bee_ry, a_bee_rx}),
+        .addr({4'd0, a_form_ry, a_form_rx}),
         .pixel(bee_pixel)
     );
 
+    sprite_rom #(.FILE("goei_a.mem")) SPRITE_GOEI_A (   // wings open
+        .addr({4'd0, a_form_ry, a_form_rx}),
+        .pixel(goei_a_pixel)
+    );
+
+    sprite_rom #(.FILE("goei_b.mem")) SPRITE_GOEI_B (   // wings closed
+        .addr({4'd0, a_form_ry, a_form_rx}),
+        .pixel(goei_b_pixel)
+    );
+
+    wire [3:0] enemy_pixel = !a_goei ? bee_pixel :
+                             (a_flap ? goei_b_pixel : goei_a_pixel);
+
     // stage 2 -> 3 registers
-    logic       b_valid, b_text_on, b_bullet, b_player, b_bee, b_border, b_star;
+    logic       b_valid, b_text_on, b_bullet, b_player, b_enemy, b_border, b_star;
     logic [5:0] b_text_rgb;
-    logic [3:0] b_sprite_pixel, b_bee_pixel, b_star_pixel;
+    logic [3:0] b_sprite_pixel, b_enemy_pixel, b_star_pixel;
 
     always_ff @(posedge clk) begin
         b_valid        <= a_valid;
@@ -130,20 +147,20 @@ module pattern_gen #(
         b_bullet       <= a_bullet;
         b_player       <= a_player && (sprite_pixel != 4'h0);   // 0 = transparent
         b_sprite_pixel <= sprite_pixel;
-        b_bee          <= a_bee && (bee_pixel != 4'h0);
-        b_bee_pixel    <= bee_pixel;
+        b_enemy        <= a_enemy && (enemy_pixel != 4'h0);
+        b_enemy_pixel  <= enemy_pixel;
         b_border       <= a_border;
         b_star         <= a_star;
         b_star_pixel   <= a_star_pixel;
     end
 
     // ================= stage 3: palette + priority =================
-    wire [5:0] sprite_rgb, bee_rgb, star_rgb;
+    wire [5:0] sprite_rgb, enemy_rgb, star_rgb;
     palette PAL      (.index(b_sprite_pixel), .rgb(sprite_rgb));
-    palette PAL_BEE  (.index(b_bee_pixel),    .rgb(bee_rgb));
+    palette PAL_ENEMY(.index(b_enemy_pixel),  .rgb(enemy_rgb));
     palette PAL_STAR (.index(b_star_pixel),   .rgb(star_rgb));
 
-    // Priority: text, bullets, player, bees, border, starfield.
+    // Priority: text, bullets, player, enemies, border, starfield.
     always_comb begin
         rgb = 6'b000000;
         if (b_valid) begin
@@ -153,8 +170,8 @@ module pattern_gen #(
                 rgb = 6'b111111;
             else if (b_player)
                 rgb = sprite_rgb;
-            else if (b_bee)
-                rgb = bee_rgb;
+            else if (b_enemy)
+                rgb = enemy_rgb;
             else if (b_border)
                 rgb = 6'b000011;
             else if (b_star)
