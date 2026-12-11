@@ -73,7 +73,7 @@ module pattern_gen #(
         rgb = 6'b000000;
         if (valid) begin
             rgb = background_rgb;
-            if (text_on)
+           if (text_on)
                 rgb = text_rgb;
             else if (in_bullet)
                 rgb = 6'b111111;
