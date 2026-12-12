@@ -1,6 +1,8 @@
 module pattern_gen #(
     parameter int         NUM_BULLETS = 8,     // must match player.sv
-    parameter logic [8:0] FORM_Y      = 9'd40  // must match formation.sv FORM_Y
+    parameter logic [8:0] FORM_Y      = 9'd40, // must match formation.sv FORM_Y
+    parameter int         NUM_DIVERS  = 3,     // must match divers.sv
+    parameter int         NUM_EB      = 4      // must match divers.sv
 ) (
     input  logic clk,
     input  logic frame_tick,
@@ -18,6 +20,18 @@ module pattern_gen #(
     input  logic        flap,           // Goei wings: 0 = open, 1 = closed
     input  logic        enemies_visible,// show the formation (PLAY / HIT)
 
+    // from divers.sv
+    input  logic [31:0]                 diving,    // these bees are in the air, not in the grid
+    input  logic [NUM_DIVERS-1:0]       dv_on,
+    input  logic [NUM_DIVERS-1:0][8:0]  dv_x,
+    input  logic [NUM_DIVERS-1:0][8:0]  dv_y,
+    input  logic [NUM_DIVERS-1:0][3:0]  dv_frame,    // {is_goei, frame}
+    input  logic [NUM_DIVERS-1:0]       dv_hflip,
+    input  logic [NUM_DIVERS-1:0]       dv_vflip,
+    input  logic [NUM_EB-1:0]           eb_on,
+    input  logic [NUM_EB-1:0][8:0]      eb_x,
+    input  logic [NUM_EB-1:0][8:0]      eb_y,
+
     // from game_fsm
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
     input  logic [2:0] game_state,    // S_* codes from game_fsm
@@ -30,6 +44,7 @@ module pattern_gen #(
 );
     wire [8:0] gx = col[9:1];
     wire [8:0] gy = row[9:1];
+    wire in_playfield_c = (gx >= 9'd48) && (gx < 9'd272);
 
     // The drawing is a 3-stage pipeline so it fits the 25 MHz pixel clock:
     //   stage 1: where is this pixel? (box checks against ship, bees, bullets, ...)
@@ -69,6 +84,57 @@ module pattern_gen #(
                 in_bullet = 1'b1;
     end
 
+    // ---- diving enemies: 16x16 sprites anywhere on screen ----
+    // The subtraction wraps mod 512, so a bee partly above the top edge
+    // (y = 496..511) still draws its bottom rows. Lowest index on top.
+    // The result is the pixel's address in the diver ROM (frame, row, column,
+    // with mirroring), which goes to block RAM; the pixel comes out in stage 2
+    // next to the other ROMs.
+    // To keep the path into the RAM short, this is worked out one clock early
+    // and registered: each game pixel lasts 2 clocks, so the game x of the
+    // NEXT clock is (col + 1) / 2 = gx + col[0].
+    wire [8:0] gx_next = gx + {8'd0, col[0]};
+    logic        in_diver_c, in_diver;
+    logic [11:0] diver_addr_c, diver_addr;
+    logic [8:0]  dv_rx, dv_ry;
+    always_comb begin
+        in_diver_c   = 1'b0;
+        diver_addr_c = '0;
+        dv_rx = '0;
+        dv_ry = '0;
+        for (int i = NUM_DIVERS - 1; i >= 0; i--) begin
+            dv_rx = gx_next - dv_x[i];
+            dv_ry = gy - dv_y[i];
+            if (dv_on[i] && (dv_rx < 9'd16) && (dv_ry < 9'd16)) begin
+                in_diver_c   = 1'b1;
+                diver_addr_c = {dv_frame[i],
+                                dv_ry[3:0] ^ {4{dv_vflip[i]}},
+                                dv_rx[3:0] ^ {4{dv_hflip[i]}}};
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        in_diver   <= in_diver_c;      // now lines up with gx, gy
+        diver_addr <= diver_addr_c;
+    end
+
+    // ---- enemy bullets: 2x5, red with a white tip ----
+    logic in_ebullet, eb_tip;
+    logic [8:0] eb_ry;
+    always_comb begin
+        in_ebullet = 1'b0;
+        eb_tip     = 1'b0;
+        eb_ry      = '0;
+        for (int j = 0; j < NUM_EB; j++) begin
+            eb_ry = gy - eb_y[j];
+            if (eb_on[j] && enemies_visible && in_playfield_c &&
+                ((gx - eb_x[j]) < 9'd2) && (eb_ry < 9'd5)) begin
+                in_ebullet = 1'b1;
+                eb_tip     = (eb_ry == 9'd4);
+            end
+        end
+    end
+
     // ---- background: scrolling starfield (background.sv), inside the playfield ----
     // The side margins stay black for the score / lives text.
     logic       star_on;
@@ -82,11 +148,12 @@ module pattern_gen #(
         .star_pixel(star_pixel)
     );
 
-    wire in_playfield = (gx >= 9'd48) && (gx < 9'd272);
+    wire in_playfield = in_playfield_c;
     wire on_border    = (gx == 9'd47) || (gx == 9'd272);
 
     // stage 1 -> 2 registers
     logic       a_valid, a_text_on, a_bullet, a_player, a_enemy, a_goei, a_flap, a_border, a_star;
+    logic       a_diver, a_ebullet, a_eb_tip;
     logic [5:0] a_text_rgb;
     logic [3:0] a_dx, a_dy, a_form_rx, a_form_ry, a_star_pixel;
 
@@ -98,7 +165,10 @@ module pattern_gen #(
         a_player     <= in_player;
         a_dx         <= dx[3:0];
         a_dy         <= dy[3:0];
-        a_enemy      <= in_form_grid && form_alive[form_cell];
+        a_enemy      <= in_form_grid && form_alive[form_cell] && !diving[form_cell];
+        a_diver      <= in_diver && enemies_visible && in_playfield_c;
+        a_ebullet    <= in_ebullet;
+        a_eb_tip     <= eb_tip;
         a_goei       <= ~form_ry[5];          // rows 0-1
         a_flap       <= flap;
         a_form_rx    <= form_rx[3:0];
@@ -110,7 +180,7 @@ module pattern_gen #(
 
     // ================= stage 2: sprite ROMs =================
     wire [3:0] sprite_pixel;
-    wire [3:0] bee_pixel, goei_a_pixel, goei_b_pixel;
+    wire [3:0] bee_pixel, bee_b_pixel, goei_a_pixel, goei_b_pixel;
 
     sprite_rom SPRITE (
         .addr({4'd0, a_dy, a_dx}),
@@ -132,11 +202,28 @@ module pattern_gen #(
         .pixel(goei_b_pixel)
     );
 
-    wire [3:0] enemy_pixel = !a_goei ? bee_pixel :
-                             (a_flap ? goei_b_pixel : goei_a_pixel);
+    sprite_rom #(.FILE("bee_b.mem")) SPRITE_BEE_B (     // bee wings closed
+        .addr({4'd0, a_form_ry, a_form_rx}),
+        .pixel(bee_b_pixel)
+    );
+
+    // diving enemy frames: 16 x 256 pixels in block RAM (bee frames 0-7,
+    // Goei frames 8-15), read with the address from stage 1, so diver_pixel
+    // lines up with the other stage-2 signals
+    logic [3:0] diver_rom [0:4095];
+    logic [3:0] diver_pixel;
+    initial begin
+        $readmemh("bee_dive.mem",  diver_rom, 0,    2047);
+        $readmemh("goei_dive.mem", diver_rom, 2048, 4095);
+    end
+    always_ff @(posedge clk) diver_pixel <= diver_rom[diver_addr];
+
+    wire [3:0] enemy_pixel = !a_goei ? (a_flap ? bee_b_pixel  : bee_pixel) :
+                                       (a_flap ? goei_b_pixel : goei_a_pixel);
 
     // stage 2 -> 3 registers
     logic       b_valid, b_text_on, b_bullet, b_player, b_enemy, b_border, b_star;
+    logic       b_ebullet, b_eb_tip;
     logic [5:0] b_text_rgb;
     logic [3:0] b_sprite_pixel, b_enemy_pixel, b_star_pixel;
 
@@ -147,8 +234,11 @@ module pattern_gen #(
         b_bullet       <= a_bullet;
         b_player       <= a_player && (sprite_pixel != 4'h0);   // 0 = transparent
         b_sprite_pixel <= sprite_pixel;
-        b_enemy        <= a_enemy && (enemy_pixel != 4'h0);
-        b_enemy_pixel  <= enemy_pixel;
+        // a diving bee is drawn over the formation
+        b_enemy        <= (a_diver && (diver_pixel != 4'h0)) || (a_enemy && (enemy_pixel != 4'h0));
+        b_enemy_pixel  <= (a_diver && (diver_pixel != 4'h0)) ? diver_pixel : enemy_pixel;
+        b_ebullet      <= a_ebullet;
+        b_eb_tip       <= a_eb_tip;
         b_border       <= a_border;
         b_star         <= a_star;
         b_star_pixel   <= a_star_pixel;
@@ -160,7 +250,7 @@ module pattern_gen #(
     palette PAL_ENEMY(.index(b_enemy_pixel),  .rgb(enemy_rgb));
     palette PAL_STAR (.index(b_star_pixel),   .rgb(star_rgb));
 
-    // Priority: text, bullets, player, enemies, border, starfield.
+    // Priority: text, bullets, enemy bullets, player, enemies, border, starfield.
     always_comb begin
         rgb = 6'b000000;
         if (b_valid) begin
@@ -168,6 +258,8 @@ module pattern_gen #(
                 rgb = b_text_rgb;
             else if (b_bullet)
                 rgb = 6'b111111;
+            else if (b_ebullet)
+                rgb = b_eb_tip ? 6'b111111 : 6'b110000;   // red, white tip
             else if (b_player)
                 rgb = sprite_rgb;
             else if (b_enemy)

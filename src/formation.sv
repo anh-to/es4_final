@@ -26,6 +26,8 @@ module formation #(
     input  logic                       frame_tick,
     input  logic                       active,      // game FSM enemies_active (PLAY)
     input  logic                       goei_enable, // spawn the Goei rows on reset (round >= 2)
+    input  logic [31:0]                diving,      // from divers.sv: these are in the air, skip them here
+    input  logic [31:0]                kill_mask,   // from divers.sv: divers that died, clear their bits
 
     input  logic [NUM_BULLETS-1:0][8:0] pb_x,
     input  logic [NUM_BULLETS-1:0][7:0] pb_y,
@@ -33,7 +35,7 @@ module formation #(
 
     output logic [8:0]                 form_x,      // left edge of the formation
     output logic [31:0]                alive,       // bit {row, col}: 1 = enemy still there
-    output logic                       flap,        // Goei wing frame: 0 = open, 1 = closed
+    output logic                       flap,        // wing frame: 0 = open, 1 = closed
     output logic                       empty,       // every enemy is gone
     output logic [NUM_BULLETS-1:0]     pb_clear,    // to player.sv: remove this bullet
     output logic                       killed,      // 1-clock pulse per kill (for the score)
@@ -98,6 +100,9 @@ module formation #(
                     (rel_y[3:0] >= 4'd3) && (rel_y[3:0] <= 4'd12);
     assign hit_cell = {rel_y[5:4], rel_x[6:4]};
 
+    logic grid_kill;
+    assign grid_kill = s1_valid && s1_geom && alive[s1_cell] && !diving[s1_cell];
+
     always_ff @(posedge clk) begin
         pb_clear    <= '0;
         killed      <= 1'b0;
@@ -111,13 +116,14 @@ module formation #(
             scanning   <= 1'b0;
             s1_valid   <= 1'b0;
         end else begin
-            // ---- stage 2: kill the enemy found in stage 1 (if still alive) ----
-            if (s1_valid && s1_geom && alive[s1_cell]) begin
-                alive[s1_cell]   <= 1'b0;
+            // ---- stage 2: kill the enemy found in stage 1 (if still in its slot) ----
+            // divers.sv handles bees that are diving, and reports its kills in kill_mask
+            if (grid_kill) begin
                 pb_clear[s1_idx] <= 1'b1;
                 killed           <= 1'b1;
                 killed_goei      <= ~s1_cell[4];   // rows 0-1 are Goei
             end
+            alive <= alive & ~kill_mask & ~(grid_kill ? (32'd1 << s1_cell) : 32'd0);
 
             // ---- stage 1: locate the bullet in the grid ----
             s1_valid <= scanning && !frame_tick;

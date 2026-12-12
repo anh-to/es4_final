@@ -33,6 +33,7 @@ module game_fsm #(
     output logic       can_move,         // ship may move
     output logic       can_fire,         // ship may fire
     output logic       enemies_active,   // formation sways, divers launch
+    output logic       vulnerable,       // PLAY and not invincible: the ship can be hit
 
     // 1-clock pulses, issued on the frame_tick where the transition happens
     output logic       new_game,         // reset score to 0
@@ -147,5 +148,6 @@ module game_fsm #(
     assign can_move       = (state == S_ROUND) || (state == S_PLAY);
     assign can_fire       = (state == S_PLAY);
     assign enemies_active = (state == S_PLAY);
+    assign vulnerable     = (state == S_PLAY) && (invuln_timer == 8'd0);
 
 endmodule
