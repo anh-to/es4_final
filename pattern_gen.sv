@@ -76,6 +76,19 @@ module pattern_gen #(
         (gy >= FORM_Y) && (form_ry < 9'd64);
     wire [4:0] form_cell = {form_ry[5:4], form_rx[6:4]};
 
+    // ---- enemy death animation: a cell explodes when its alive bit goes 1 -> 0 ----
+    wire       ex_on;
+    wire [2:0] ex_frame;
+    enemy_death ENEMY_DEATH (
+        .clk(clk),
+        .frame_tick(frame_tick),
+        .enable(enemies_visible),
+        .alive(form_alive),
+        .cell_idx(form_cell),
+        .on(ex_on),
+        .frame(ex_frame)
+    );
+
     // ---- bullets: in_bullet is 1 if this pixel is inside any active bullet ----
     logic in_bullet;
     always_comb begin
@@ -104,10 +117,11 @@ module pattern_gen #(
     wire on_border    = (gx == 9'd47) || (gx == 9'd272);
 
     // stage 1 -> 2 registers
-    logic       a_valid, a_text_on, a_bullet, a_player, a_death, a_enemy, a_goei, a_flap, a_border, a_star;
+    logic       a_valid, a_text_on, a_bullet, a_player, a_death, a_enemy, a_ex, a_goei, a_flap, a_border, a_star;
     logic [5:0] a_text_rgb;
     logic [3:0] a_dx, a_dy, a_form_rx, a_form_ry, a_star_pixel;
     logic [1:0] a_death_frame;
+    logic [2:0] a_ex_frame;
 
     always_ff @(posedge clk) begin
         a_valid       <= valid;
@@ -120,6 +134,8 @@ module pattern_gen #(
         a_dx          <= dx[3:0];
         a_dy          <= dy[3:0];
         a_enemy       <= in_form_grid && form_alive[form_cell];
+        a_ex          <= in_form_grid && ex_on;
+        a_ex_frame    <= ex_frame;
         a_goei        <= ~form_ry[5];          // rows 0-1
         a_flap        <= flap;
         a_form_rx     <= form_rx[3:0];
@@ -153,11 +169,12 @@ module pattern_gen #(
             sprite_pixel = px_ship;
     end
 
-    sprite_rom #(.FILE("bee1.mem")) SPRITE_BEE1 (
+    sprite_rom #(.FILE("bee1.mem")) SPRITE_BEE1 (   // wings open
         .addr({4'd0, a_form_ry, a_form_rx}),
         .pixel(bee1_pixel)
     );
-    sprite_rom #(.FILE("bee2.mem")) SPRITE_BEE2 (
+
+    sprite_rom #(.FILE("bee2.mem")) SPRITE_BEE2 (   // wings closed
         .addr({4'd0, a_form_ry, a_form_rx}),
         .pixel(bee2_pixel)
     );
@@ -172,8 +189,30 @@ module pattern_gen #(
         .pixel(goei_b_pixel)
     );
 
-    wire [3:0] enemy_pixel = !a_goei ? (a_flap ? bee2_pixel : bee1_pixel) :
-                         (a_flap ? goei_b_pixel : goei_a_pixel);
+    wire [3:0] alive_pixel = !a_goei ? (a_flap ? bee2_pixel : bee1_pixel) :
+                             (a_flap ? goei_b_pixel : goei_a_pixel);
+
+    // enemy explosion (same 16x16 cell position as the enemy it replaces)
+    wire [3:0] ex1_pixel, ex2_pixel, ex3_pixel, ex4_pixel, ex5_pixel;
+    sprite_rom #(.FILE("enemydeath1.mem")) ROM_EX1 (.addr({4'd0, a_form_ry, a_form_rx}), .pixel(ex1_pixel));
+    sprite_rom #(.FILE("enemydeath2.mem")) ROM_EX2 (.addr({4'd0, a_form_ry, a_form_rx}), .pixel(ex2_pixel));
+    sprite_rom #(.FILE("enemydeath3.mem")) ROM_EX3 (.addr({4'd0, a_form_ry, a_form_rx}), .pixel(ex3_pixel));
+    sprite_rom #(.FILE("enemydeath4.mem")) ROM_EX4 (.addr({4'd0, a_form_ry, a_form_rx}), .pixel(ex4_pixel));
+    sprite_rom #(.FILE("enemydeath5.mem")) ROM_EX5 (.addr({4'd0, a_form_ry, a_form_rx}), .pixel(ex5_pixel));
+
+    logic [3:0] ex_pixel;
+    always_comb begin
+        case (a_ex_frame)
+            3'd0:    ex_pixel = ex1_pixel;
+            3'd1:    ex_pixel = ex2_pixel;
+            3'd2:    ex_pixel = ex3_pixel;
+            3'd3:    ex_pixel = ex4_pixel;
+            default: ex_pixel = ex5_pixel;
+        endcase
+    end
+
+    // a living enemy wins over an explosion if both ever land on the same cell
+    wire [3:0] enemy_pixel = a_enemy ? alive_pixel : ex_pixel;
 
     // stage 2 -> 3 registers
     logic       b_valid, b_text_on, b_bullet, b_player, b_enemy, b_border, b_star;
@@ -188,7 +227,7 @@ module pattern_gen #(
         // ship or death sprite; 0 = transparent
         b_player       <= (a_player || a_death) && (sprite_pixel != 4'h0);
         b_sprite_pixel <= sprite_pixel;
-        b_enemy        <= a_enemy && (enemy_pixel != 4'h0);
+        b_enemy        <= (a_enemy || a_ex) && (enemy_pixel != 4'h0);
         b_enemy_pixel  <= enemy_pixel;
         b_border       <= a_border;
         b_star         <= a_star;
