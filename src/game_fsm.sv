@@ -7,6 +7,8 @@
 //   PLAY        normal gameplay
 //   HIT         ship was hit: everything frozen for 2 s while the explosion plays
 //   GAME_OVER   waiting for Start to go back to TITLE
+//   WIN         the last round (MAX_WAVE, the boss round) was cleared;
+//               waiting for Start to go back to TITLE
 //
 // All state changes happen on frame_tick (once per frame, at the start of
 // vertical blank). player_hit is a 1-clock pulse that can arrive at any time
@@ -17,18 +19,20 @@
 module game_fsm #(
     parameter int ROUND_FRAMES  = 300,  // 5 s "Round N" screen
     parameter int HIT_FRAMES    = 120,  // 2 s freeze after the ship is hit
-    parameter int INVULN_FRAMES = 180   // 3 s invincibility after respawn (max 255)
+    parameter int INVULN_FRAMES = 180,  // 3 s invincibility after respawn (max 255)
+    parameter int MAX_WAVE      = 5     // last round (the boss round); clearing it wins
 ) (
     input  logic       clk,
     input  logic       rst,              // synchronous, active high (tie to 0 in top)
     input  logic       frame_tick,       // 1-clock pulse at start of vblank
     input  logic       start_btn,        // Start button level, 1 = pressed
     input  logic       player_hit,       // 1-clock pulse from collision logic
-    input  logic       formation_empty,  // level: (alive == 0) && (dv_on == 0)
+    input  logic       formation_empty,  // level: this round is cleared (top.sv: all enemies
+                                         // shot, or the boss defeated in the boss round)
 
     output logic [2:0] state,            // see S_* codes below
     output logic [1:0] lives,
-    output logic [3:0] wave,             // 1 on a new game, +1 each round
+    output logic [3:0] wave,             // 1 on a new game, +1 each round, up to MAX_WAVE
     output logic       ship_visible,     // blinks during invincibility
     output logic       can_move,         // ship may move
     output logic       can_fire,         // ship may fire
@@ -48,6 +52,7 @@ module game_fsm #(
     localparam logic [2:0] S_PLAY      = 3'd2;
     localparam logic [2:0] S_HIT       = 3'd3;
     localparam logic [2:0] S_GAME_OVER = 3'd4;
+    localparam logic [2:0] S_WIN       = 3'd5;
 
     logic [8:0] state_timer;   // frames since entering ROUND_START or HIT
     logic [7:0] invuln_timer;  // frames of invincibility left
@@ -115,11 +120,14 @@ module game_fsm #(
                             lives <= 2'd0;
                         end
                     end else if (formation_empty) begin
-                        state       <= S_ROUND;
-                        state_timer <= 9'd0;
-                        round_reset <= 1'b1;
-                        if (wave != 4'hF)
-                            wave <= wave + 4'd1;
+                        if (wave >= 4'(MAX_WAVE)) begin
+                            state <= S_WIN;          // last round cleared
+                        end else begin
+                            state       <= S_ROUND;
+                            state_timer <= 9'd0;
+                            round_reset <= 1'b1;
+                            wave        <= wave + 4'd1;
+                        end
                     end
                 end
 
@@ -131,7 +139,7 @@ module game_fsm #(
                     end
                 end
 
-                S_GAME_OVER: begin
+                S_GAME_OVER, S_WIN: begin
                     if (start_pressed)
                         state <= S_TITLE;
                 end
@@ -141,11 +149,11 @@ module game_fsm #(
         end
     end
 
-    // Ship shows during ROUND_START and PLAY; while invincible it blinks,
+    // Ship shows during ROUND_START, PLAY and WIN; while invincible it blinks,
     // switching every 8 frames (bit 3 of the countdown).
-    assign ship_visible   = (state == S_ROUND) ||
+    assign ship_visible   = (state == S_ROUND) || (state == S_WIN) ||
                             (state == S_PLAY && (invuln_timer == 8'd0 || invuln_timer[3]));
-    assign can_move       = (state == S_ROUND) || (state == S_PLAY);
+    assign can_move       = (state == S_ROUND) || (state == S_PLAY) || (state == S_WIN);
     assign can_fire       = (state == S_PLAY);
     assign enemies_active = (state == S_PLAY);
     assign vulnerable     = (state == S_PLAY) && (invuln_timer == 8'd0);

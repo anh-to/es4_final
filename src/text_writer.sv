@@ -11,10 +11,13 @@
 //                 ty 6  "LIVES"        ty 7  lives
 //   right margin  ty 2  "ROUND"        ty 3  round number
 //   center        ty 12 message 1      ty 15 message 2
+//                 (ROUND_START of the boss round says "BOSS ROUND"; WIN says "YOU  WIN")
 //
 // Character codes: code = ASCII - 0x20 (space = 0, '0' = 16, 'A' = 33).
 
-module text_writer (
+module text_writer #(
+    parameter logic [3:0] BOSS_WAVE = 4'd5   // must match game_fsm MAX_WAVE
+) (
     input  logic        clk,
     input  logic        frame_tick,
 
@@ -29,7 +32,7 @@ module text_writer (
 );
 
     localparam logic [2:0] S_TITLE = 3'd0, S_ROUND = 3'd1, S_PLAY = 3'd2,
-                           S_HIT   = 3'd3, S_GAME_OVER = 3'd4;
+                           S_HIT   = 3'd3, S_GAME_OVER = 3'd4, S_WIN = 3'd5;
 
     localparam logic [1:0] WHITE = 2'd0, RED = 2'd1, YELLOW = 2'd2, CYAN = 2'd3;
 
@@ -41,6 +44,8 @@ module text_writer (
     localparam logic [8*5-1:0]  STR_ROUND  = "ROUND";
     localparam logic [8*10-1:0] STR_GALAGA = "  GALAGA  ";
     localparam logic [8*10-1:0] STR_OVER   = "GAME  OVER";
+    localparam logic [8*10-1:0] STR_WIN    = " YOU  WIN ";
+    localparam logic [8*10-1:0] STR_BOSS   = "BOSS ROUND";
     localparam logic [8*10-1:0] STR_BLANK  = "          ";
     localparam logic [8*11-1:0] STR_START  = "PRESS START";
 
@@ -112,7 +117,14 @@ module text_writer (
                     s_char  = code(str_char({8'd0, STR_OVER}, 10, slot - 6'd23));
                     s_color = RED;
                 end
-                S_ROUND: begin                         // " ROUND 1  " or " ROUND 12 "
+                S_WIN: begin
+                    s_char  = code(str_char({8'd0, STR_WIN}, 10, slot - 6'd23));
+                    s_color = YELLOW;
+                end
+                S_ROUND: if (wave == BOSS_WAVE) begin  // "BOSS ROUND"
+                    s_color = RED;
+                    s_char  = code(str_char({8'd0, STR_BOSS}, 10, slot - 6'd23));
+                end else begin                         // " ROUND 1  " or " ROUND 12 "
                     s_color = CYAN;
                     case (slot - 6'd23)
                         6'd1:    s_char = code("R");
@@ -129,7 +141,7 @@ module text_writer (
             endcase
         end else begin                                 // message 2 (11 chars, center)
             s_tx = 6'd14 + (slot - 6'd33);  s_ty = 5'd15;
-            if (game_state == S_TITLE || game_state == S_GAME_OVER)
+            if (game_state == S_TITLE || game_state == S_GAME_OVER || game_state == S_WIN)
                 s_char = code(str_char(STR_START, 11, slot - 6'd33));
             else
                 s_char = 6'd0;

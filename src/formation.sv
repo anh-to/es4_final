@@ -26,6 +26,7 @@ module formation #(
     input  logic                       frame_tick,
     input  logic                       active,      // game FSM enemies_active (PLAY)
     input  logic                       goei_enable, // spawn the Goei rows on reset (round >= 2)
+    input  logic                       no_enemies,  // spawn nobody on reset (the boss round)
     input  logic [31:0]                diving,      // from divers.sv: these are in the air, skip them here
     input  logic [31:0]                kill_mask,   // from divers.sv: divers that died, clear their bits
 
@@ -110,7 +111,8 @@ module formation #(
 
         if (reset) begin
             form_x     <= X_START;
-            alive      <= goei_enable ? 32'hFFFF_FFFF : 32'hFFFF_0000;
+            alive      <= no_enemies  ? 32'h0000_0000 :
+                          goei_enable ? 32'hFFFF_FFFF : 32'hFFFF_0000;
             sway_right <= 1'b1;
             sway_slow  <= 1'b0;
             scanning   <= 1'b0;

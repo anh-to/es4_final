@@ -29,6 +29,12 @@ module top (
     localparam int NUM_DIVERS = 3;
     localparam int NUM_EB     = 4;
 
+    // Rounds: 1-4 are normal (Goei from round 2), round MAX_WAVE is the boss
+    // round (final_boss.sv, no formation). Clearing it wins the game.
+    localparam int MAX_WAVE = 5;
+    localparam int NUM_BB    = 3;    // boss bullets on screen at once
+    localparam int BOSS_SIZE = 64;   // boss sprite is 64x64 (boss.mem must match)
+
     // ---------------- pixel clock ----------------
     wire pixel_clk;
     wire locked_clk;
@@ -87,15 +93,28 @@ module top (
     wire real_player_hit;               // a diving bee or an enemy bullet hit the ship
     wire real_formation_empty;          // all enemies shot (divers keep their alive bit)
 
+    // final boss outputs (final_boss.sv, further down)
+    wire                    boss_round;       // this is round MAX_WAVE
+    wire [8:0]              boss_x, boss_y;
+    wire                    boss_on, boss_flash;
+    wire [NUM_BB-1:0]       bb_on;
+    wire [NUM_BB-1:0][8:0]  bb_x, bb_y;
+    wire [NUM_BULLETS-1:0]  boss_pb_clear;
+    wire                    boss_killed;      // 1-clock pulse when the boss dies (for the score)
+    wire                    boss_defeated;    // boss gone: round cleared
+    wire                    boss_player_hit;  // a boss bullet hit the ship
+
     // Debug stand-ins: B gives one hit per press, Select holds "wave cleared".
     logic b_prev = 1'b0;
     always_ff @(posedge pixel_clk)
         if (frame_tick) b_prev <= buttons[6];
     wire debug_hit = frame_tick && buttons[6] && !b_prev;
 
-    wire player_hit      = real_player_hit || (DEBUG_KEYS && debug_hit);
-    // Select still forces "wave cleared" while DEBUG_KEYS is on
-    wire formation_empty = real_formation_empty || (DEBUG_KEYS && buttons[5]);
+    wire player_hit      = real_player_hit || boss_player_hit || (DEBUG_KEYS && debug_hit);
+    // Round cleared: all enemies shot, or in the boss round, the boss defeated.
+    // Select still forces "wave cleared" while DEBUG_KEYS is on.
+    wire round_cleared   = boss_round ? boss_defeated : real_formation_empty;
+    wire formation_empty = round_cleared || (DEBUG_KEYS && buttons[5]);
 
     // ---------------- game state machine ----------------
     wire [2:0] game_state;
@@ -110,8 +129,9 @@ module top (
     wire       round_reset;
     wire       hit_reset;
     wire       respawn;
+    assign boss_round = (wave == 4'(MAX_WAVE));
 
-    game_fsm fsm_inst (
+    game_fsm #(.MAX_WAVE(MAX_WAVE)) fsm_inst (
         .clk(pixel_clk),
         .rst(rst),
         .frame_tick(frame_tick),
@@ -146,7 +166,7 @@ module top (
         .play(can_move),
         .fire_enable(can_fire),
         .buttons(buttons),
-        .pb_clear({NUM_BULLETS{hit_reset}} | form_pb_clear | dv_pb_clear), // ship hit: all; enemy hit: that one
+        .pb_clear({NUM_BULLETS{hit_reset}} | form_pb_clear | dv_pb_clear | boss_pb_clear), // ship hit: all; enemy hit: that one
         .player_x(player_x),
         .pb_x(pb_x),
         .pb_y(pb_y),
@@ -172,6 +192,7 @@ module top (
         .frame_tick(frame_tick),
         .active(enemies_active),
         .goei_enable(wave >= 4'd2),          // Goei from round 2 on
+        .no_enemies(boss_round),             // the boss fights alone
         .diving(diving),
         .kill_mask(dv_kill_mask),
         .pb_x(pb_x),
@@ -232,6 +253,32 @@ module top (
         .player_hit(real_player_hit)
     );
 
+    // ---------------- final boss (round MAX_WAVE) ----------------
+    final_boss #(.SIZE(BOSS_SIZE), .NUM_BULLETS(NUM_BULLETS), .NUM_BB(NUM_BB)) boss_inst (
+        .clk(pixel_clk),
+        .reset(rst || round_reset),
+        .enable(boss_round),
+        .frame_tick(frame_tick),
+        .active(enemies_active),
+        .hit_reset(hit_reset),
+        .vulnerable(vulnerable),
+        .player_x(player_x),
+        .pb_x(pb_x),
+        .pb_y(pb_y),
+        .pb_on(pb_on),
+        .boss_x(boss_x),
+        .boss_y(boss_y),
+        .boss_on(boss_on),
+        .boss_flash(boss_flash),
+        .bb_on(bb_on),
+        .bb_x(bb_x),
+        .bb_y(bb_y),
+        .pb_clear(boss_pb_clear),
+        .killed(boss_killed),
+        .defeated(boss_defeated),
+        .player_hit(boss_player_hit)
+    );
+
     assign enemy_killed = form_killed || dv_killed;
     assign killed_goei  = (form_killed && form_killed_goei) || (dv_killed && dv_killed_goei);
 
@@ -245,7 +292,7 @@ module top (
     wire        text_on;
     wire [5:0]  text_rgb;
 
-    text_writer text_writer_inst (
+    text_writer #(.BOSS_WAVE(4'(MAX_WAVE))) text_writer_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .game_state(game_state),
@@ -272,7 +319,8 @@ module top (
     wire [5:0] rgb_next;
     // All coordinate conversion and color selection live in pattern_gen.
     pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y({1'b0, FORM_Y}),
-                  .NUM_DIVERS(NUM_DIVERS), .NUM_EB(NUM_EB)) graphics_inst (
+                  .NUM_DIVERS(NUM_DIVERS), .NUM_EB(NUM_EB + NUM_BB),
+                  .BOSS_SIZE(BOSS_SIZE)) graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .row(row),
@@ -293,9 +341,13 @@ module top (
         .dv_frame(dv_frame),
         .dv_hflip(dv_hflip),
         .dv_vflip(dv_vflip),
-        .eb_on(eb_on),
-        .eb_x(eb_x),
-        .eb_y(eb_y),
+        .eb_on({bb_on, eb_on}),             // boss bullets drawn like enemy bullets
+        .eb_x({bb_x, eb_x}),
+        .eb_y({bb_y, eb_y}),
+        .boss_x(boss_x),
+        .boss_y(boss_y),
+        .boss_on(boss_on),
+        .boss_flash(boss_flash),
         .ship_visible(ship_visible),
         .game_state(game_state),
         .lives(lives),

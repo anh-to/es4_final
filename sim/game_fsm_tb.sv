@@ -12,7 +12,8 @@ module game_fsm_tb;
     localparam int INV   = 4;
 
     localparam logic [2:0] S_TITLE = 3'd0, S_ROUND = 3'd1, S_PLAY = 3'd2,
-                           S_HIT   = 3'd3, S_GAME_OVER = 3'd4;
+                           S_HIT   = 3'd3, S_GAME_OVER = 3'd4, S_WIN = 3'd5;
+    localparam int MAX_WAVE = 5;
 
     logic clk = 1'b0, rst = 1'b1, frame_tick = 1'b0;
     logic start_btn = 1'b0, player_hit = 1'b0, formation_empty = 1'b0;
@@ -24,7 +25,7 @@ module game_fsm_tb;
     logic new_game, round_reset, hit_reset, respawn;
 
     game_fsm #(
-        .ROUND_FRAMES(ROUND), .HIT_FRAMES(HIT), .INVULN_FRAMES(INV)
+        .ROUND_FRAMES(ROUND), .HIT_FRAMES(HIT), .INVULN_FRAMES(INV), .MAX_WAVE(MAX_WAVE)
     ) dut (
         .clk(clk), .rst(rst), .frame_tick(frame_tick),
         .start_btn(start_btn), .player_hit(player_hit), .formation_empty(formation_empty),
@@ -175,6 +176,31 @@ module game_fsm_tb;
         wait_frames(1);
         press_start();
         check(S_ROUND, 3, 1, "fresh Start press -> new game resets lives and wave");
+
+        // ---- clear all 5 rounds: the last one (boss round) wins ----
+        for (int w = 1; w < MAX_WAVE; w++) begin
+            wait_frames(ROUND);
+            check(S_PLAY, 3, w, $sformatf("PLAY in wave %0d", w));
+            formation_empty = 1'b1;
+            wait_frames(1);
+            formation_empty = 1'b0;
+            check(S_ROUND, 3, w + 1, $sformatf("wave %0d cleared -> ROUND_START %0d", w, w + 1));
+        end
+        wait_frames(ROUND);
+        check(S_PLAY, 3, MAX_WAVE, "PLAY in the boss round");
+        formation_empty = 1'b1;
+        wait_frames(1);
+        check(S_WIN, 3, MAX_WAVE, "boss round cleared -> WIN (no round 6)");
+        expect_true(n_round_reset == 8, "no round_reset after the last round");
+        expect_true(ship_visible && !can_fire && !enemies_active, "WIN: ship shown, no firing, enemies off");
+        wait_frames(3);
+        check(S_WIN, 3, MAX_WAVE, "WIN waits for Start");
+        formation_empty = 1'b0;
+        press_start();
+        check(S_TITLE, 3, MAX_WAVE, "Start in WIN -> TITLE");
+        wait_frames(1);   // Start released for a frame
+        press_start();
+        check(S_ROUND, 3, 1, "new game after a win starts at wave 1");
 
         $display("----");
         if (errors == 0) $display("ALL TESTS PASSED");

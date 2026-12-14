@@ -2,7 +2,8 @@ module pattern_gen #(
     parameter int         NUM_BULLETS = 8,     // must match player.sv
     parameter logic [8:0] FORM_Y      = 9'd40, // must match formation.sv FORM_Y
     parameter int         NUM_DIVERS  = 3,     // must match divers.sv
-    parameter int         NUM_EB      = 4      // must match divers.sv
+    parameter int         NUM_EB      = 4,     // must match divers.sv
+    parameter int         BOSS_SIZE   = 64     // must match final_boss.sv SIZE (power of 2)
 ) (
     input  logic clk,
     input  logic frame_tick,
@@ -31,6 +32,12 @@ module pattern_gen #(
     input  logic [NUM_EB-1:0]           eb_on,
     input  logic [NUM_EB-1:0][8:0]      eb_x,
     input  logic [NUM_EB-1:0][8:0]      eb_y,
+
+    // from final_boss.sv (its bullets come in with eb_* from top.sv)
+    input  logic [8:0]  boss_x,
+    input  logic [8:0]  boss_y,
+    input  logic        boss_on,
+    input  logic        boss_flash,     // just got hit: draw it white
 
     // from game_fsm
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
@@ -135,6 +142,19 @@ module pattern_gen #(
         end
     end
 
+    // ---- boss: BOSS_SIZE x BOSS_SIZE sprite (boss.mem, in block RAM) ----
+    // The subtraction wraps mod 512 like the divers, so it can slide in from the top.
+    // Like the divers, the RAM address is worked out one clock early (gx_next)
+    // and registered, so the pixel comes out in stage 2 with the other ROMs.
+    wire [8:0] boss_rx = gx - boss_x;
+    wire [8:0] boss_ry = gy - boss_y;
+    wire in_boss = boss_on && enemies_visible && in_playfield_c &&
+                   (boss_rx < 9'(BOSS_SIZE)) && (boss_ry < 9'(BOSS_SIZE));
+    localparam int BOSS_W = $clog2(BOSS_SIZE);
+    wire [8:0] boss_rx_next = gx_next - boss_x;
+    logic [2*BOSS_W-1:0] boss_addr;
+    always_ff @(posedge clk) boss_addr <= {boss_ry[BOSS_W-1:0], boss_rx_next[BOSS_W-1:0]};
+
     // ---- background: scrolling starfield (background.sv), inside the playfield ----
     // The side margins stay black for the score / lives text.
     logic       star_on;
@@ -154,6 +174,7 @@ module pattern_gen #(
     // stage 1 -> 2 registers
     logic       a_valid, a_text_on, a_bullet, a_player, a_enemy, a_goei, a_flap, a_border, a_star;
     logic       a_diver, a_ebullet, a_eb_tip;
+    logic       a_boss, a_boss_flash;
     logic [5:0] a_text_rgb;
     logic [3:0] a_dx, a_dy, a_form_rx, a_form_ry, a_star_pixel;
 
@@ -176,6 +197,8 @@ module pattern_gen #(
         a_border     <= on_border;
         a_star       <= star_on && in_playfield;
         a_star_pixel <= star_pixel;
+        a_boss       <= in_boss;
+        a_boss_flash <= boss_flash;
     end
 
     // ================= stage 2: sprite ROMs =================
@@ -218,12 +241,20 @@ module pattern_gen #(
     end
     always_ff @(posedge clk) diver_pixel <= diver_rom[diver_addr];
 
+    // boss pixels in block RAM, read with the address from stage 1
+    logic [3:0] boss_rom [0:BOSS_SIZE*BOSS_SIZE-1];
+    logic [3:0] boss_pixel;
+    initial $readmemh("boss.mem", boss_rom);
+    always_ff @(posedge clk) boss_pixel <= boss_rom[boss_addr];
+
     wire [3:0] enemy_pixel = !a_goei ? (a_flap ? bee_b_pixel  : bee_pixel) :
                                        (a_flap ? goei_b_pixel : goei_a_pixel);
 
     // stage 2 -> 3 registers
     logic       b_valid, b_text_on, b_bullet, b_player, b_enemy, b_border, b_star;
     logic       b_ebullet, b_eb_tip;
+    logic       b_boss, b_boss_flash;
+    logic [3:0] b_boss_pixel;
     logic [5:0] b_text_rgb;
     logic [3:0] b_sprite_pixel, b_enemy_pixel, b_star_pixel;
 
@@ -242,15 +273,19 @@ module pattern_gen #(
         b_border       <= a_border;
         b_star         <= a_star;
         b_star_pixel   <= a_star_pixel;
+        b_boss         <= a_boss && (boss_pixel != 4'h0);   // 0 = transparent
+        b_boss_flash   <= a_boss_flash;
+        b_boss_pixel   <= boss_pixel;
     end
 
     // ================= stage 3: palette + priority =================
-    wire [5:0] sprite_rgb, enemy_rgb, star_rgb;
+    wire [5:0] sprite_rgb, enemy_rgb, star_rgb, boss_rgb;
     palette PAL      (.index(b_sprite_pixel), .rgb(sprite_rgb));
     palette PAL_ENEMY(.index(b_enemy_pixel),  .rgb(enemy_rgb));
     palette PAL_STAR (.index(b_star_pixel),   .rgb(star_rgb));
+    palette #(.FILE("boss_palette.mem")) PAL_BOSS (.index(b_boss_pixel), .rgb(boss_rgb));
 
-    // Priority: text, bullets, enemy bullets, player, enemies, border, starfield.
+    // Priority: text, bullets, enemy bullets, player, boss, enemies, border, starfield.
     always_comb begin
         rgb = 6'b000000;
         if (b_valid) begin
@@ -262,6 +297,8 @@ module pattern_gen #(
                 rgb = b_eb_tip ? 6'b111111 : 6'b110000;   // red, white tip
             else if (b_player)
                 rgb = sprite_rgb;
+            else if (b_boss)
+                rgb = b_boss_flash ? 6'b111111 : boss_rgb;
             else if (b_enemy)
                 rgb = enemy_rgb;
             else if (b_border)
