@@ -16,15 +16,15 @@
 //   DOWN  : every SWOOP_FRAMES it swoops down 2 px per frame to y = BOTTOM_Y,
 //           steering toward the ship's x
 //   UP    : climbs back to TOP_Y at 1 px per frame, then sways again
-// The lowest it gets (BOTTOM_Y + SIZE = 184) stays above the ship (y 220),
-// so the boss body never touches the ship. Its bullets are the danger:
-// every FIRE_FRAMES it drops a bullet straight down from its center
-// (up to NUM_BB on screen at once).
+// At the bottom of a swoop (BOTTOM_Y + SIZE = 236) it reaches the ship's row
+// (y 220..235), so touching the boss costs a life. It also drops a bullet
+// straight down from its center every FIRE_FRAMES (up to NUM_BB on screen at once).
 //
 // Collisions run one check per clock right after each frame_tick (after
 // player.sv has moved the bullets), in a 2-stage pipeline like formation.sv:
 //   steps 0 .. NUM_BULLETS-1          player bullet i vs boss   -> pb_clear[i], hp - 1
 //   steps NUM_BULLETS .. +NUM_BB-1    boss bullet j vs ship     -> player_hit, bullet removed
+//   last step                         boss body vs ship         -> player_hit (the boss survives)
 // Ship hits only count while `vulnerable` (PLAY, not blinking).
 //
 // Everything freezes while `active` is low (ROUND_START, HIT, ...).
@@ -33,7 +33,7 @@ module final_boss #(
     parameter int         SIZE         = 64,      // sprite is SIZE x SIZE game pixels
     parameter int         NUM_BULLETS  = 4,       // player bullets, must match player.sv
     parameter int         NUM_BB       = 3,       // boss bullets on screen at once
-    parameter logic [3:0] BOSS_HP      = 4'd150,   // hits to kill it (1..15)
+    parameter logic [7:0] BOSS_HP      = 8'd150,   // hits to kill it (1..255)
     parameter logic [7:0] FIRE_FRAMES  = 8'd40,   // frames between boss shots
     parameter logic [8:0] SWOOP_FRAMES = 9'd240,  // frames of swaying between swoops (4 s)
     parameter logic [3:0] BB_SPEED     = 4'd3     // boss bullet speed, px per frame
@@ -72,14 +72,14 @@ module final_boss #(
     localparam logic [8:0] X_MAX    = 9'(268 - SIZE);
     localparam logic [8:0] Y_START  = 9'(512 - SIZE);  // just above the top of the screen
     localparam logic [8:0] TOP_Y    = 9'd32;
-    localparam logic [8:0] BOTTOM_Y = 9'(184 - SIZE);  // lowest point of a swoop
+    localparam logic [8:0] BOTTOM_Y = 9'(236 - SIZE);  // lowest point of a swoop
     // hit box: the middle of the sprite (the photo's corners are transparent)
     localparam logic [8:0] HB_X0 = 9'(SIZE / 8),  HB_X1 = 9'(SIZE - SIZE / 8);
     localparam logic [8:0] HB_Y0 = 9'(SIZE / 16), HB_Y1 = 9'(SIZE - SIZE / 16);
     localparam logic [8:0] SHIP_Y   = 9'd220;
     localparam logic [8:0] BB_OFF_Y = 9'd236;   // bullets past here are gone
 
-    localparam int NSTEPS = NUM_BULLETS + NUM_BB;
+    localparam int NSTEPS = NUM_BULLETS + NUM_BB + 1;   // last step: boss body vs ship
     localparam int STEP_W = $clog2(NSTEPS + 1);
     localparam int BI_W   = (NUM_BULLETS > 1) ? $clog2(NUM_BULLETS) : 1;
     localparam int BB_W   = (NUM_BB      > 1) ? $clog2(NUM_BB)      : 1;
@@ -95,7 +95,7 @@ module final_boss #(
     } state_t;
 
     state_t      state;
-    logic [3:0]  hp;
+    logic [7:0]  hp;
     logic        sway_right;
     logic [8:0]  timer;       // SWAY: frames until the next swoop; DYING: blink time
     logic [7:0]  fire_cnt;
@@ -137,10 +137,13 @@ module final_boss #(
     // which takes one subtract and one compare per axis.
     //   player bullet 2x4 vs boss hit box  x+HB_X0..x+HB_X1, y+HB_Y0..y+HB_Y1
     //   boss bullet   2x5 vs ship          x+2..x+13,         y 222..233
+    //   ship         16x16 vs boss hit box
     localparam logic [8:0] PB_LO_X = HB_X0 - 9'd1, PB_W_X = HB_X1 - HB_X0 + 9'd1;
     localparam logic [8:0] PB_LO_Y = HB_Y0 - 9'd3, PB_W_Y = HB_Y1 - HB_Y0 + 9'd3;
     localparam logic [8:0] BB_LO_X = 9'd1,         BB_W_X = 9'd13;
     localparam logic [8:0] BB_LO_Y = 9'd218,       BB_W_Y = 9'd16;
+    localparam logic [8:0] BD_LO_X = HB_X0 - 9'd15, BD_W_X = HB_X1 - HB_X0 + 9'd15;
+    localparam logic [8:0] BD_LO_Y = HB_Y0 - 9'd15, BD_W_Y = HB_Y1 - HB_Y0 + 9'd15;
 
     logic [BI_W-1:0] pi;
     logic [BB_W-1:0] bj;
@@ -156,10 +159,15 @@ module final_boss #(
             ox = pb_x[pi];  oy = {1'b0, pb_y[pi]};  c_on = pb_on[pi] && hittable;
             tx = boss_x;    ty = boss_y;
             lox = PB_LO_X;  loy = PB_LO_Y;  wx = PB_W_X;  wy = PB_W_Y;
-        end else begin
+        end else if (32'(step) < NUM_BULLETS + NUM_BB) begin
             ox = bb_x[bj];  oy = bb_y[bj];          c_on = bb_on[bj] && vulnerable;
             tx = player_x;  ty = 9'd0;
             lox = BB_LO_X;  loy = BB_LO_Y;  wx = BB_W_X;  wy = BB_W_Y;
+        end else begin
+            // boss body vs ship
+            ox = player_x;  oy = SHIP_Y;            c_on = hittable && vulnerable;
+            tx = boss_x;    ty = boss_y;
+            lox = BD_LO_X;  loy = BD_LO_Y;  wx = BD_W_X;  wy = BD_W_Y;
         end
         dx = ox - tx - lox;
         dy = oy - ty - loy;
@@ -167,7 +175,7 @@ module final_boss #(
     end
 
     // stage 1 -> 2 registers
-    logic            s1_hit, s1_pb;
+    logic            s1_hit, s1_pb, s1_body;
     logic [BI_W-1:0] s1_pi;
     logic [BB_W-1:0] s1_bj;
 
@@ -187,6 +195,7 @@ module final_boss #(
         step       = '0;
         s1_hit     = 1'b0;
         s1_pb      = 1'b0;
+        s1_body    = 1'b0;
         s1_pi      = '0;
         s1_bj      = '0;
         pb_clear   = '0;
@@ -215,25 +224,26 @@ module final_boss #(
             // ---- stage 2: act on the hit found in stage 1 ----
             if (s1_hit) begin
                 if (s1_pb) begin
-                    if (hp != 4'd0) begin
+                    if (hp != 8'd0) begin
                         pb_clear[s1_pi] <= 1'b1;
                         flash_cnt       <= 3'd4;
-                        hp              <= hp - 4'd1;
-                        if (hp == 4'd1) begin
+                        hp              <= hp - 8'd1;
+                        if (hp == 8'd1) begin
                             state  <= S_DYING;
                             timer  <= '0;
                             killed <= 1'b1;
                         end
                     end
                 end else begin
-                    bb_on[s1_bj] <= 1'b0;
-                    player_hit   <= 1'b1;
+                    if (!s1_body) bb_on[s1_bj] <= 1'b0;   // a bullet hit: remove it
+                    player_hit <= 1'b1;
                 end
             end
 
             // ---- stage 1 ----
             s1_hit <= scanning && !frame_tick && c_geom;
             s1_pb  <= c_pb;
+            s1_body <= (32'(step) == NSTEPS - 1);
             s1_pi  <= pi;
             s1_bj  <= bj;
 

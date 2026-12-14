@@ -28,11 +28,12 @@ module top (
     // Diving enemies (bees and Goei) in the air at once, and enemy bullets on screen at once.
     localparam int NUM_DIVERS = 3;
     localparam int NUM_EB     = 4;
+    localparam int NUM_EXPL   = 2;   // enemy explosions at once (4 doesn't fit)
 
     // Rounds: 1-4 are normal (Goei from round 2), round MAX_WAVE is the boss
     // round (final_boss.sv, no formation). Clearing it wins the game.
     localparam int MAX_WAVE = 5;
-    localparam int NUM_BB    = 3;    // boss bullets on screen at once
+    localparam int NUM_BB    = 2;    // boss bullets on screen at once (3 doesn't fit)
     localparam int BOSS_SIZE = 64;   // boss sprite is 64x64 (boss.mem must match)
 
     // ---------------- pixel clock ----------------
@@ -152,6 +153,11 @@ module top (
         .respawn(respawn)
     );
 
+    wire [NUM_BULLETS-1:0] form_pb_clear;
+    wire [NUM_BULLETS-1:0] dv_pb_clear;
+    wire [31:0]            diving;
+    wire [31:0]            dv_kill_mask;
+
     // ---------------- player state ----------------
     wire [8:0] player_x;
     wire [NUM_BULLETS-1:0][8:0] pb_x;
@@ -179,7 +185,8 @@ module top (
     wire [8:0]             form_x;
     wire [31:0]            form_alive;
     wire                   flap;
-    wire [NUM_BULLETS-1:0] form_pb_clear;
+    wire [8:0]             form_kill_x, form_kill_y;
+    wire [8:0]             dv_kill_x, dv_kill_y;
     wire                   form_killed;    // 1-clock pulse per enemy shot in the formation
     wire                   form_killed_goei; // with form_killed: 1 = Goei, 0 = bee
     wire                   enemy_killed;   // any enemy shot (for the score)
@@ -204,7 +211,9 @@ module top (
         .empty(real_formation_empty),
         .pb_clear(form_pb_clear),
         .killed(form_killed),
-        .killed_goei(form_killed_goei)
+        .killed_goei(form_killed_goei),
+        .kill_x(form_kill_x),
+        .kill_y(form_kill_y)
     );
 
     // ---------------- diving enemies (bees + Goei) + enemy bullets ----------------
@@ -215,9 +224,6 @@ module top (
     wire [NUM_DIVERS-1:0]       dv_hflip, dv_vflip;
     wire [NUM_EB-1:0]           eb_on;
     wire [NUM_EB-1:0][8:0]      eb_x, eb_y;
-    wire [31:0]                 diving;
-    wire [31:0]                 dv_kill_mask;
-    wire [NUM_BULLETS-1:0]      dv_pb_clear;
     wire                        dv_killed;
     wire                        dv_killed_goei;
 
@@ -250,7 +256,26 @@ module top (
         .pb_clear(dv_pb_clear),
         .killed(dv_killed),
         .killed_goei(dv_killed_goei),
-        .player_hit(real_player_hit)
+        .player_hit(real_player_hit),
+        .kill_x(dv_kill_x),
+        .kill_y(dv_kill_y)
+    );
+
+    // ---------------- enemy death explosions ----------------
+    wire [NUM_EXPL-1:0]      ex_on;
+    wire [NUM_EXPL-1:0][8:0] ex_x, ex_y;
+    wire [NUM_EXPL-1:0][2:0] ex_frame;
+
+    explosions #(.NUM_EXPL(NUM_EXPL)) explosions_inst (
+        .clk(pixel_clk),
+        .reset(rst || new_game),   // not round_reset: the last kill must finish
+        .frame_tick(frame_tick),
+        .a_kill(form_killed), .a_x(form_kill_x), .a_y(form_kill_y),
+        .b_kill(dv_killed),   .b_x(dv_kill_x),   .b_y(dv_kill_y),
+        .ex_on(ex_on),
+        .ex_x(ex_x),
+        .ex_y(ex_y),
+        .ex_frame(ex_frame)
     );
 
     // ---------------- final boss (round MAX_WAVE) ----------------
@@ -320,7 +345,7 @@ module top (
     // All coordinate conversion and color selection live in pattern_gen.
     pattern_gen #(.NUM_BULLETS(NUM_BULLETS), .FORM_Y({1'b0, FORM_Y}),
                   .NUM_DIVERS(NUM_DIVERS), .NUM_EB(NUM_EB + NUM_BB),
-                  .BOSS_SIZE(BOSS_SIZE)) graphics_inst (
+                  .BOSS_SIZE(BOSS_SIZE), .NUM_EXPL(NUM_EXPL)) graphics_inst (
         .clk(pixel_clk),
         .frame_tick(frame_tick),
         .row(row),
@@ -348,6 +373,10 @@ module top (
         .boss_y(boss_y),
         .boss_on(boss_on),
         .boss_flash(boss_flash),
+        .ex_on(ex_on),
+        .ex_x(ex_x),
+        .ex_y(ex_y),
+        .ex_frame(ex_frame),
         .ship_visible(ship_visible),
         .game_state(game_state),
         .lives(lives),

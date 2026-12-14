@@ -8,7 +8,7 @@
 module final_boss_tb;
 
     localparam int NUM_BULLETS = 4;
-    localparam int NUM_BB      = 3;
+    localparam int NUM_BB      = 2;
 
     logic clk = 1'b0, reset = 1'b1, enable = 1'b1, frame_tick = 1'b0;
     logic active = 1'b1, hit_reset = 1'b0, vulnerable = 1'b0;
@@ -23,7 +23,7 @@ module final_boss_tb;
     logic [NUM_BB-1:0][8:0] bb_x, bb_y;
     logic [NUM_BULLETS-1:0] pb_clear;
 
-    final_boss #(.NUM_BULLETS(NUM_BULLETS), .NUM_BB(NUM_BB)) dut (.*);
+    final_boss #(.NUM_BULLETS(NUM_BULLETS), .NUM_BB(NUM_BB), .BOSS_HP(8'd10)) dut (.*);
 
     always #5 clk = ~clk;
     int cyc = 0;
@@ -32,7 +32,8 @@ module final_boss_tb;
         frame_tick <= (cyc % 40 == 39);
     end
 
-    int n_clear = 0, n_killed = 0, n_phit = 0;
+    int n_clear = 0, n_killed = 0, n_phit = 0, n_body = 0;
+    always @(negedge clk) if (dut.s1_hit && dut.s1_body) n_body++;
     always @(negedge clk) begin
         n_clear += $countones(pb_clear);
         if (killed)     n_killed++;
@@ -84,10 +85,17 @@ module final_boss_tb;
                     $display("FAIL  bullet %0d below the screen (y %0d)", j, bb_y[j]); errors++;
                 end
         end
-        expect_true(ymax == 120 && ymin == 32, $sformatf("swoops between y 32 and 120 (saw %0d..%0d)", ymin, ymax));
+        expect_true(ymax == 172 && ymin == 32, $sformatf("swoops between y 32 and 172 (saw %0d..%0d)", ymin, ymax));
         expect_true(xmin >= 52 && xmax <= 204, $sformatf("stays in the playfield (x %0d..%0d)", xmin, xmax));
         expect_true(shots > 100, "boss bullets are on screen");
         expect_true(n_phit == 0, "no ship hits while not vulnerable");
+
+        // ---- the boss body hits the ship at the bottom of a swoop ----
+        vulnerable = 1'b1;
+        repeat (400) begin frames(1); player_x = boss_x + 9'd24; end
+        expect_true(n_body > 0, $sformatf("boss body hits the ship on a swoop (%0d contacts)", n_body));
+        vulnerable = 1'b0;
+        n_phit = 0;
 
         // ---- boss bullets hit the ship ----
         vulnerable = 1'b1;

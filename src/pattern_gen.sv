@@ -3,7 +3,8 @@ module pattern_gen #(
     parameter logic [8:0] FORM_Y      = 9'd40, // must match formation.sv FORM_Y
     parameter int         NUM_DIVERS  = 3,     // must match divers.sv
     parameter int         NUM_EB      = 4,     // must match divers.sv
-    parameter int         BOSS_SIZE   = 64     // must match final_boss.sv SIZE (power of 2)
+    parameter int         BOSS_SIZE   = 64,    // must match final_boss.sv SIZE (power of 2)
+    parameter int         NUM_EXPL    = 4      // must match explosions.sv
 ) (
     input  logic clk,
     input  logic frame_tick,
@@ -38,6 +39,12 @@ module pattern_gen #(
     input  logic [8:0]  boss_y,
     input  logic        boss_on,
     input  logic        boss_flash,     // just got hit: draw it white
+
+    // from explosions.sv
+    input  logic [NUM_EXPL-1:0]         ex_on,
+    input  logic [NUM_EXPL-1:0][8:0]    ex_x,
+    input  logic [NUM_EXPL-1:0][8:0]    ex_y,
+    input  logic [NUM_EXPL-1:0][2:0]    ex_frame,
 
     // from game_fsm
     input  logic       ship_visible,  // 0 hides the ship (title, game over, blinking)
@@ -125,6 +132,29 @@ module pattern_gen #(
         diver_addr <= diver_addr_c;
     end
 
+    // ---- explosions: 16x16, same one-clock-early addressing as the divers ----
+    logic        in_expl_c, in_expl;
+    logic [10:0] expl_addr_c, expl_addr;
+    logic [8:0]  ex_rx, ex_ry;
+    always_comb begin
+        in_expl_c   = 1'b0;
+        expl_addr_c = '0;
+        ex_rx = '0;
+        ex_ry = '0;
+        for (int i = 0; i < NUM_EXPL; i++) begin
+            ex_rx = gx_next - ex_x[i];
+            ex_ry = gy - ex_y[i];
+            if (ex_on[i] && (ex_rx < 9'd16) && (ex_ry < 9'd16)) begin
+                in_expl_c   = 1'b1;
+                expl_addr_c = {ex_frame[i], ex_ry[3:0], ex_rx[3:0]};
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        in_expl   <= in_expl_c;
+        expl_addr <= expl_addr_c;
+    end
+
     // ---- enemy bullets: 2x5, red with a white tip ----
     logic in_ebullet, eb_tip;
     logic [8:0] eb_ry;
@@ -173,7 +203,7 @@ module pattern_gen #(
 
     // stage 1 -> 2 registers
     logic       a_valid, a_text_on, a_bullet, a_player, a_enemy, a_goei, a_flap, a_border, a_star;
-    logic       a_diver, a_ebullet, a_eb_tip;
+    logic       a_diver, a_ebullet, a_eb_tip, a_expl;
     logic       a_boss, a_boss_flash;
     logic [5:0] a_text_rgb;
     logic [3:0] a_dx, a_dy, a_form_rx, a_form_ry, a_star_pixel;
@@ -188,6 +218,7 @@ module pattern_gen #(
         a_dy         <= dy[3:0];
         a_enemy      <= in_form_grid && form_alive[form_cell] && !diving[form_cell];
         a_diver      <= in_diver && enemies_visible && in_playfield_c;
+        a_expl       <= in_expl && in_playfield_c;
         a_ebullet    <= in_ebullet;
         a_eb_tip     <= eb_tip;
         a_goei       <= ~form_ry[5];          // rows 0-1
@@ -247,6 +278,19 @@ module pattern_gen #(
     initial $readmemh("boss.mem", boss_rom);
     always_ff @(posedge clk) boss_pixel <= boss_rom[boss_addr];
 
+    // explosion frames: 5 x 256 pixels in block RAM (enemydeath1..5.mem)
+    logic [3:0] expl_rom [0:1279];
+    logic [3:0] expl_pixel;
+    initial begin
+        $readmemh("enemydeath1.mem", expl_rom, 0,    255);
+        $readmemh("enemydeath2.mem", expl_rom, 256,  511);
+        $readmemh("enemydeath3.mem", expl_rom, 512,  767);
+        $readmemh("enemydeath4.mem", expl_rom, 768,  1023);
+        $readmemh("enemydeath5.mem", expl_rom, 1024, 1279);
+    end
+    always_ff @(posedge clk) expl_pixel <= expl_rom[expl_addr];
+    wire expl_visible = a_expl && (expl_pixel != 4'h0);   // 0 = transparent
+
     wire [3:0] enemy_pixel = !a_goei ? (a_flap ? bee_b_pixel  : bee_pixel) :
                                        (a_flap ? goei_b_pixel : goei_a_pixel);
 
@@ -265,9 +309,10 @@ module pattern_gen #(
         b_bullet       <= a_bullet;
         b_player       <= a_player && (sprite_pixel != 4'h0);   // 0 = transparent
         b_sprite_pixel <= sprite_pixel;
-        // a diving bee is drawn over the formation
-        b_enemy        <= (a_diver && (diver_pixel != 4'h0)) || (a_enemy && (enemy_pixel != 4'h0));
-        b_enemy_pixel  <= (a_diver && (diver_pixel != 4'h0)) ? diver_pixel : enemy_pixel;
+        // explosions are drawn over divers, divers over the formation
+        b_enemy        <= expl_visible || (a_diver && (diver_pixel != 4'h0)) || (a_enemy && (enemy_pixel != 4'h0));
+        b_enemy_pixel  <= expl_visible ? expl_pixel :
+                          (a_diver && (diver_pixel != 4'h0)) ? diver_pixel : enemy_pixel;
         b_ebullet      <= a_ebullet;
         b_eb_tip       <= a_eb_tip;
         b_border       <= a_border;

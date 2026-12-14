@@ -87,7 +87,9 @@ module divers #(
     output logic [NUM_BULLETS-1:0]      pb_clear,   // to player.sv: remove this bullet
     output logic                        killed,     // 1-clock pulse per diver shot (score)
     output logic                        killed_goei,// with killed: 1 = it was a Goei, 0 = a bee
-    output logic                        player_hit  // 1-clock pulse: ship was hit
+    output logic                        player_hit, // 1-clock pulse: ship was hit
+    output logic [8:0]                  kill_x,     // with killed: dead diver's top-left corner
+    output logic [8:0]                  kill_y
 );
 
     localparam logic [1:0] IDLE = 2'd0, PEEL = 2'd1, DIVE = 2'd2, RETURN = 2'd3;
@@ -503,6 +505,8 @@ module divers #(
                     pb_clear[s1_pb] <= 1'b1;
                     killed <= 1'b1;
                     killed_goei <= ~slot[s1_dv][4];
+                    kill_x <= xf[s1_dv][12:4];
+                    kill_y <= yf[s1_dv][12:4];
                 end
                 2'd1: begin                               // diver crashed into the ship
                     phase[s1_dv] <= IDLE;

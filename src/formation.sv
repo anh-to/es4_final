@@ -40,7 +40,9 @@ module formation #(
     output logic                       empty,       // every enemy is gone
     output logic [NUM_BULLETS-1:0]     pb_clear,    // to player.sv: remove this bullet
     output logic                       killed,      // 1-clock pulse per kill (for the score)
-    output logic                       killed_goei  // with killed: 1 = it was a Goei, 0 = a bee
+    output logic                       killed_goei, // with killed: 1 = it was a Goei, 0 = a bee
+    output logic [8:0]                 kill_x,      // with killed: dead enemy's top-left corner
+    output logic [8:0]                 kill_y
 );
 
     localparam logic [8:0] WIDTH   = 9'd128;       // 8 cells x 16 px
@@ -124,6 +126,8 @@ module formation #(
                 pb_clear[s1_idx] <= 1'b1;
                 killed           <= 1'b1;
                 killed_goei      <= ~s1_cell[4];   // rows 0-1 are Goei
+                kill_x           <= form_x + {2'b00, s1_cell[2:0], 4'b0000};
+                kill_y           <= {1'b0, FORM_Y} + {3'b000, s1_cell[4:3], 4'b0000};
             end
             alive <= alive & ~kill_mask & ~(grid_kill ? (32'd1 << s1_cell) : 32'd0);
 
