@@ -111,7 +111,7 @@ module top (
         if (frame_tick) b_prev <= buttons[6];
     wire debug_hit = frame_tick && buttons[6] && !b_prev;
 
-    wire player_hit      = real_player_hit || boss_player_hit || (DEBUG_KEYS && debug_hit);
+    wire player_hit      = real_player_hit || boss_player_hit;
     // Round cleared: all enemies shot, or in the boss round, the boss defeated.
     // Select still forces "wave cleared" while DEBUG_KEYS is on.
     wire round_cleared   = boss_round ? boss_defeated : real_formation_empty;
@@ -310,7 +310,15 @@ module top (
     // ---------------- text / HUD (Part 7) ----------------
     // text_writer rewrites the score, lives, round and screen messages into the
     // tile map once per frame; text_layer draws them over the game picture.
-    wire [19:0] score_bcd = 20'h00000;   // TODO: 5 BCD digits from the score logic (Part 6)
+    wire [19:0] score_bcd;
+    score score_inst (
+        .clk(pixel_clk),
+        .reset(new_game),
+        .add(enemy_killed),
+        .is_goei(killed_goei),
+        .boss(boss_killed), 
+        .score_bcd(score_bcd)
+    );
     wire        tm_we;
     wire [10:0] tm_addr;
     wire [7:0]  tm_data;
