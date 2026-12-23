@@ -1,3 +1,4 @@
+// Everything here is pretty much just a ripple adder
 module score (
     input  logic        clk,
     input  logic        reset,      // new_game pulse from game_fsm: back to 00000
