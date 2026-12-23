@@ -172,5 +172,3 @@ Moving the five small sprites from logic cells into block RAM would free up spac
 - The VGA, PLL, and NES controller modules are adapted from ES 4 Lab 7.
 - Player, enemy, and explosion sprites come from a Galaga sprite sheet on [spriters-resource.com](https://www.spriters-resource.com).
 - The font is based on the public domain [font8x8_basic](https://github.com/dhepper/font8x8) by Daniel Hepper, with some letters redrawn.
-
-*Galaga* is a trademark of Bandai Namco. This is a student project and is not affiliated with them.
