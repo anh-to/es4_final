@@ -1,3 +1,34 @@
+// background.sv
+// Scrolling starfield drawn behind everything else in the game.
+//
+// The stars are not stored in memory. Each pixel's position goes through a
+// small hash, and a star is drawn where the low 10 bits of the hash are 0:
+//
+//   star_hash = (col * 17) ^ (y * 31)
+//
+// This looks random but gives the same result every frame, so the stars hold
+// their pattern. It uses no block RAM and gives at most one star per line.
+//
+// Scrolling: scroll_y goes up by 1 at the end of each frame and wraps at 480
+// (the screen height). y is the row minus scroll_y, also wrapped to 0..479,
+// so the whole pattern moves down one screen pixel per frame.
+//
+// Timing: y * 31 is registered to shorten the path for the 25.125 MHz pixel
+// clock. It lags row by one clock, which only affects col 0, outside the
+// playfield. Otherwise the outputs are combinational from row and col, so
+// they line up with stage 1 of pattern_gen.
+//
+// Inputs:
+//   clk        25.125 MHz pixel clock
+//   row, col   current screen position from vga.sv, including blanking
+//              (row 0..524, col 0..799)
+// Outputs:
+//   star_on    1 = there is a star at this pixel
+//   star_pixel 4-bit palette index for the star's color, chosen by col[1:0];
+//              only used when star_on is 1
+//
+// pattern_gen.sv limits the stars to the playfield and draws them as the
+// lowest-priority layer.
 module background(
     input  logic clk,
     input  logic [9:0] row,
@@ -34,9 +65,6 @@ logic [9:0] scroll_y = 0;
 
     logic [10:0] star_hash;
     assign star_hash = 11'(col * 17) ^ y31;
-
-    logic [15:0] color_hash; 
-    logic [2:0]  color_sel;  
 
     always_comb begin
 
